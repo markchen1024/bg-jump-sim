@@ -9,3 +9,6 @@ pub use face::{
     normal, slope_degrees, walkable, Confidence, Face, FaceClass, Source, SourceKind, Tri,
     WALKABLE_COS,
 };
+
+pub mod bsp;
+pub mod wmo;
