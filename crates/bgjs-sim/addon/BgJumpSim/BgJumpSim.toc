@@ -1,0 +1,4 @@
+## Interface: 11200
+## Title: BgJumpSim
+## Notes: For a GM character on a 1.12.1 server of your own: into Warsong Gulch alone, the jump kit, and a spot to return to.
+BgJumpSim.lua

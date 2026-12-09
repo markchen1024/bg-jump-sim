@@ -2,8 +2,9 @@
 
 A jump-spot practice simulator for Warsong Gulch, built on top of
 [benilla](https://github.com/samwhosung/benilla), a from-scratch World of Warcraft 1.12.1 client.
-benilla draws the world; this fork adds the collision overlay, a character to run and jump with,
-and practice aids. It runs with no server and no network.
+This fork adds the collision overlay and what it takes to practise in the real map: benilla's full
+client, played on a 1.12.1 server that runs on this machine alone (`bgjs-play`, below). The viewer
+that came first (`bgjs`) needs no server.
 
 - Design: `docs/superpowers/specs/2026-12-09-bg-jump-sim-design.md`
 - Plans: `docs/superpowers/plans/`
@@ -16,11 +17,83 @@ supplies, read-only, and nothing from that folder is ever committed.
 
 benilla commit `913e527` (2026-12-08), with its whole history, from `upstream`.
 
-## Running
+## Playing: the full client on a server of your own
+
+`bgjs-play` is benilla's whole client, started the way benilla lets a crate on top start it
+(`benilla_app::run_with`), with two additions: the collision overlay, off until F2, and a small
+addon. The character, its forms and items, the interface and the battleground are benilla's and
+the server's. Nothing of benilla's is changed.
+
+It needs a 1.12.1 server. The one used here is [vmangos](https://github.com/vmangos/core), run by
+Docker Compose from [vmangos-deploy](https://github.com/mserajnik/vmangos-deploy), with its ports
+bound to `127.0.0.1`. Running a server emulator is against Blizzard's terms of use; this one is
+reachable from this machine only and talks to nothing of Blizzard's.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File crates\bgjs-play\play.ps1
+```
+
+`play.ps1` starts Docker and the server if they are not up, then the game, logged in. In the game:
+
+| Typed in chat | Does |
+|---|---|
+| `/wsg` | into Warsong Gulch alone: turns solo matches on, goes to your side's battlemaster, and after your right-click on the battlemaster takes the queue and the entry and starts the match at once, so the gates open |
+| `/kit` | Goblin Rocket Boots, Gnomish Rocket Boots and the Parachute Cloak into the bags; cooldowns cleared |
+| `/cd` | every cooldown cleared |
+| `/spot`, `/back` | remember where the character stands; return there |
+| `/mid`, `/hbase`, `/abase` | inside the match: to the middle of the field, the Horde flag room, the Alliance flag room |
+
+| Key | Does |
+|---|---|
+| F2 | the collision faces on and off. The first press on a map reads that map's faces |
+| F3 to F10, `[` `]` | the overlay's style, as in the viewer's list below |
+
+**Uncalibrated.** The jump rules are benilla's rewrite of 1.12.1's and the server is 1.12.1's.
+Neither has been checked against the game as it is played today, and the top of the screen says so.
+In this client the character is stopped by benilla's own colliders, while the overlay draws the
+faces this fork reads by the real client's rules. Where the two disagree is a thing to look into,
+not a thing to trust.
+
+### Setting the server up (once)
+
+1. Clone vmangos-deploy outside this checkout and outside any synced folder. Copy
+   `compose.yaml.example`, `config/mangosd.conf.example` and `config/realmd.conf.example` to their
+   names without `.example`.
+2. In `compose.yaml`, bind both published ports to this machine: `127.0.0.1:3724:3724` and
+   `127.0.0.1:8085:8085`.
+3. In `config/mangosd.conf`:
+
+   | Setting | Value | Why |
+   |---|---|---|
+   | `mmap.enabled` | `0` | creature pathfinding data takes hours to extract, and a jump yard has no use for it |
+   | `GM.StartLevel` | `60` | a new character of a GM account starts at 60 |
+   | `BattleGround.PrematureFinishTimer` | `0` | a match with one player in it never ends by itself |
+   | `Battleground.CastDeserter` | `0` | leaving a match costs nothing |
+   | `AllowTwoSide.Accounts` | `1` | a Horde and an Alliance character on the one account |
+
+4. Copy the client's `Data` folder into `storage/mangosd/client-data/` and extract what the
+   server reads from it. vmangos-deploy's own `extract-client-data` also builds the pathfinding
+   data; to skip that, run the first three extractors by hand in its container (`MapExtractor`,
+   `VMapExtractor`, `VMapAssembler`, in a scratch folder with `Data` linked in) and move `maps`,
+   `vmaps` and `dbc` to `storage/mangosd/extracted-data/` as its script does, with an empty
+   `mmaps`. That takes ten minutes.
+5. `docker compose up -d`, and wait for `World initialized.` in `docker compose logs mangosd`.
+6. Make the account an administrator, which the solo-match switch needs. In the server's console
+   (`docker compose attach mangosd`, or `python crates/bgjs-play/server_console.py "<line>" ...`):
+   `account create <NAME> <password>`, then `account set gmlevel <NAME> 6`.
+7. Create the character in the game. `/kit` needs Engineering for two of its three items: type
+   `.learn 12656` and `.setskill 202 300 300` once. `.learn all_myclass` teaches the class's
+   spells and talents.
+
+The server answers in the language of the client's game data, and so does the interface.
+
+`crates/bgjs-sim/addon/check.sh` checks the addon without a server, in benilla's addon harness.
+
+## The viewer (no server)
 
 ```powershell
 $env:WOW_DATA = "<path to the 1.12.1 client>\Data"
-cargo run -p bgjs-sim                     # the simulator; opens Warsong Gulch (map 489)
+cargo run -p bgjs-sim                     # the viewer; opens Warsong Gulch (map 489)
 ```
 
 | Variable | Meaning |

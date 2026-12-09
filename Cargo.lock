@@ -2126,6 +2126,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bgjs-play"
+version = "0.3.1"
+dependencies = [
+ "benilla-app",
+ "benilla-buildstamp",
+ "bevy",
+ "bgjs-sim",
+]
+
+[[package]]
 name = "bgjs-sim"
 version = "0.3.1"
 dependencies = [

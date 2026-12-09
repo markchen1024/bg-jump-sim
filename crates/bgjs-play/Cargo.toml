@@ -1,0 +1,29 @@
+[package]
+name = "bgjs-play"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "bg-jump-sim: benilla's full client, played on a server, with the collision faces of the map drawn over it"
+
+[lints]
+workspace = true
+
+[features]
+# As benilla's own launcher: the player build is `--no-default-features`.
+default = ["dev"]
+dev = ["benilla-app/dev"]
+
+[dependencies]
+# `default-features = false`, or `--no-default-features` here still builds benilla-app with `dev`.
+benilla-app = { path = "../benilla-app", default-features = false }
+bevy.workspace = true
+bgjs-sim = { path = "../bgjs-sim" }
+
+[build-dependencies]
+benilla-buildstamp = { path = "../benilla-buildstamp" }
+
+[[bin]]
+name = "bgjs-play"
+path = "src/main.rs"
+# As benilla's own launchers: test-building the bin would relink the whole app on every commit.
+test = false

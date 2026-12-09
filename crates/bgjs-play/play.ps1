@@ -1,0 +1,88 @@
+# Starts the 1.12.1 server on this machine if it is not up, then the game: benilla's full client
+# with the collision overlay (`bgjs-play`), logged in to that server.
+#
+# The server is vmangos, run by Docker Compose from a checkout of
+# https://github.com/mserajnik/vmangos-deploy whose ports are bound to 127.0.0.1. Nothing here
+# reaches past this machine.
+#
+#   powershell -ExecutionPolicy Bypass -File crates\bgjs-play\play.ps1
+#
+# Each setting can be given as a parameter or left to its environment variable or default.
+param(
+    # The vmangos-deploy checkout, with its compose.yaml.
+    [string]$Server = $(if ($env:BGJS_SERVER) { $env:BGJS_SERVER } else { 'D:\vmangos-deploy' }),
+    # The 1.12.1 client's Data folder. An English one is taken before any other.
+    [string]$Data = $(if ($env:WOW_DATA) { $env:WOW_DATA }
+        elseif (Test-Path 'D:\wow-1.12.1-enUS\Data') { 'D:\wow-1.12.1-enUS\Data' }
+        else { 'D:\wow-1.12.1\Data' }),
+    # The account on the local server. It exists on this machine alone.
+    [string]$User = $(if ($env:WOW_USER) { $env:WOW_USER } else { 'JUMPER' }),
+    [string]$Pass = $(if ($env:WOW_PASS) { $env:WOW_PASS } else { 'jumper' }),
+    # Where the client keeps its settings and addons: out of the checkout.
+    [string]$State = $(if ($env:BENILLA_HOME) { $env:BENILLA_HOME } else { 'D:\bg-jump-sim-build\benilla-home' })
+)
+
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+
+function Test-Port([int]$port) {
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $client.Connect('127.0.0.1', $port)
+        return $true
+    } catch {
+        return $false
+    } finally {
+        $client.Close()
+    }
+}
+
+function Wait-Until([scriptblock]$ready, [int]$seconds, [string]$what) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    while (-not (& $ready)) {
+        if ((Get-Date) -gt $deadline) { throw "gave up waiting for $what after $seconds s" }
+        Start-Sleep -Seconds 2
+    }
+}
+
+if (-not (Test-Path (Join-Path $Data 'dbc.MPQ'))) {
+    throw "no 1.12.1 game data at $Data (set WOW_DATA to the client's Data folder)"
+}
+if (-not (Test-Path (Join-Path $Server 'compose.yaml'))) {
+    throw "no server at $Server (set BGJS_SERVER to the vmangos-deploy checkout)"
+}
+
+# Docker itself.
+docker info *> $null
+if ($LASTEXITCODE -ne 0) {
+    Write-Host 'Starting Docker Desktop...'
+    Start-Process 'C:\Program Files\Docker\Docker\Docker Desktop.exe'
+    Wait-Until { docker info *> $null; $LASTEXITCODE -eq 0 } 180 'Docker'
+}
+
+# The server: the database, the login server and the world server.
+if (-not ((Test-Port 3724) -and (Test-Port 8085))) {
+    Write-Host 'Starting the local server...'
+    Push-Location $Server
+    try { docker compose up -d } finally { Pop-Location }
+    Wait-Until { (Test-Port 3724) -and (Test-Port 8085) } 300 'the server'
+}
+
+# The game.
+$env:WOW_DATA = $Data
+$env:WOW_HOST = '127.0.0.1:3724'
+$env:WOW_USER = $User
+$env:WOW_PASS = $Pass
+$env:BENILLA_HOME = $State
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'D:\bg-jump-sim-build\target' }
+$exe = Join-Path $target 'debug\bgjs-play.exe'
+Push-Location $repo
+try {
+    if (Test-Path $exe) {
+        & $exe
+    } else {
+        cargo run -p bgjs-play
+    }
+} finally {
+    Pop-Location
+}
