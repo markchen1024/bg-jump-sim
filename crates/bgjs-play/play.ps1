@@ -25,6 +25,8 @@ param(
     # Where the client keeps its settings and addons: out of the checkout.
     [string]$State = $(if ($env:BENILLA_HOME) { $env:BENILLA_HOME } else { 'D:\bg-jump-sim-build\benilla-home' })
 )
+# The game's own log of a session is kept in `Logs\play.log` under that folder, and the session
+# before it in `Logs\play.previous.log`: what happened can be read afterwards.
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -84,15 +86,22 @@ $env:WOW_PASS = $Pass
 $env:WOW_REALM = $Realm
 if ($Character) { $env:WOW_CHAR = $Character }
 $env:BENILLA_HOME = $State
+$env:NO_COLOR = '1'
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'D:\bg-jump-sim-build\target' }
 $exe = Join-Path $target 'debug\bgjs-play.exe'
-Push-Location $repo
-try {
-    if (Test-Path $exe) {
-        & $exe
-    } else {
-        cargo run -p bgjs-play
-    }
-} finally {
-    Pop-Location
+$game = if (Test-Path $exe) { @{ FilePath = $exe } }
+    else { @{ FilePath = 'cargo'; ArgumentList = 'run', '-p', 'bgjs-play' } }
+
+$logs = Join-Path $State 'Logs'
+New-Item -ItemType Directory -Force $logs | Out-Null
+$log = Join-Path $logs 'play.log'
+$printed = Join-Path $logs 'play.printed.log'
+foreach ($file in $log, $printed) {
+    if (Test-Path $file) { Move-Item -Force $file ($file -replace '\.log$', '.previous.log') }
 }
+Write-Host "The game is starting. Its log: $log"
+# Started as a process of its own with its output in files: Windows PowerShell turns a native
+# program's redirected lines into errors. The game writes its log to the error stream, and prints
+# little else.
+Start-Process @game -WorkingDirectory $repo -NoNewWindow -Wait `
+    -RedirectStandardError $log -RedirectStandardOutput $printed
