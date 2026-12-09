@@ -21,6 +21,11 @@ const fn line(keys: &'static str, zh: &'static str, en: &'static str) -> KeyLine
 
 /// Every control, in the order the help shows them.
 pub const ALL: &[KeyLine] = &[
+    line(
+        "F1",
+        "显示 / 隐藏这张按键表",
+        "show / hide this list of keys",
+    ),
     line("W A S D", "飞行", "fly"),
     line("Space / C", "上升 / 下降", "up / down"),
     line(
@@ -49,7 +54,7 @@ pub const ALL: &[KeyLine] = &[
     line(
         "F4",
         "不透明度：淡 → 中 → 只看碰撞面",
-        "opacity: light → medium → faces only",
+        "opacity: light, medium, faces only",
     ),
     line("F5", "地面 开/关", "ground on/off"),
     line("F6", "看得见的面 开/关", "visible faces on/off"),
@@ -59,8 +64,8 @@ pub const ALL: &[KeyLine] = &[
     line("F10", "高亮依据是推断的面", "highlight inferred faces"),
     line(
         "[ / ]",
-        "能站立的坡度上限 −1° / +1°",
-        "walkable slope limit −1° / +1°",
+        "可站立坡度的上限 -1° / +1°",
+        "walkable slope limit, a degree down / up",
     ),
     line("M", "在选中的点上做标记", "mark the selected point"),
     line("B", "把当前镜头存成书签", "keep the camera as a bookmark"),
@@ -72,6 +77,9 @@ pub const ALL: &[KeyLine] = &[
     line("F11", "保存标记和书签", "save markers and bookmarks"),
     line("F12", "重新读标记文件", "read the marker file again"),
 ];
+
+/// The key that shows and hides the list of keys.
+pub const HELP_KEY: KeyCode = KeyCode::F1;
 
 /// The style after `key`, or `None` when the key is not the overlay's or changes nothing.
 pub fn overlay_key(style: &OverlayStyle, key: KeyCode) -> Option<OverlayStyle> {
@@ -333,6 +341,16 @@ mod tests {
         // What names no key of the simulator's own is left out.
         assert_eq!(parse_keys("F13,W,,F0,F1"), [KeyCode::F1]);
         assert!(parse_keys("").is_empty());
+    }
+
+    /// The built-in font that stands in when no Chinese one loads has only ASCII in it.
+    #[test]
+    fn the_english_key_list_is_plain_ascii() {
+        for k in ALL {
+            assert!(k.keys.is_ascii() && k.en.is_ascii(), "{}: {}", k.keys, k.en);
+            // A minus sign the Chinese fonts need not have.
+            assert!(!k.zh.contains('\u{2212}'), "{}", k.zh);
+        }
     }
 
     #[test]

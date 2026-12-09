@@ -10,7 +10,9 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-bevy.workspace = true
+# The built-in font, which has ASCII alone: what the screen falls back to when this machine has
+# no font with Chinese in it.
+bevy = { workspace = true, features = ["default_font"] }
 benilla-assets = { path = "../benilla-assets", default-features = false }
 benilla-formats = { path = "../benilla-formats", default-features = false }
 benilla-world = { path = "../benilla-world" }

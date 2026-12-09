@@ -33,8 +33,33 @@ cargo run -p bgjs-sim                     # the simulator; opens Warsong Gulch (
 | `BGJS_PICK=x,y[;x,y…]` | click the first window position and shift-click the rest, once loaded |
 | `BGJS_KEYS=M,B,F11` | press the named keys one after another, once loaded and after any `BGJS_PICK` |
 | `BGJS_MARKERS=<file>` | keep markers and bookmarks in this file, not `bgjs/markers-<map>.toml` |
+| `BGJS_LANG=en` | the screen's text in English (it is Chinese when Windows has a Chinese font) |
 | `BGJS_CHECK=<seconds>` | run that long, print `BGJS_CHECK ok`, exit |
 | `BGJS_SHOT=<png>` | write one frame (at `BGJS_SHOT_AT` seconds, default 8) and exit |
+
+### Keys
+
+The same list is on screen; F1 shows and hides it.
+
+| Key | Does |
+|---|---|
+| W A S D, Space / C | fly; up / down |
+| mouse drag (either button) | look |
+| Ctrl, wheel | fly faster; set the flying speed |
+| click | select the collision face under the cursor |
+| Shift + click | pick a second point and measure between the two |
+| F2 | collision faces on / off |
+| F3 | colour by class / by slope |
+| F4 | opacity: light, medium, faces only |
+| F5 F6 F7 F8 | ground, visible faces, air walls, chunk fences on / off |
+| F9 | air walls and fences only |
+| F10 | highlight the faces whose rule is inferred |
+| [ / ] | walkable slope limit, a degree down / up |
+| M | mark the selected point |
+| B | keep the camera as a bookmark |
+| PageDown / PageUp | next / previous bookmark |
+| F11 | save markers and bookmarks (`bgjs/markers-<map>.toml`, which can be edited by hand) |
+| F12 | read the marker file again |
 
 benilla's own viewer, unmodified, for comparison:
 `$env:WOW_MAP = "489"; cargo run -p benilla-worldview`.

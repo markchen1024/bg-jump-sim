@@ -3,11 +3,13 @@
 
 pub mod app;
 pub mod camera;
+pub mod hud;
 pub mod keys;
 pub mod load;
 pub mod markers;
 pub mod overlay;
 pub mod pick;
 pub mod style;
+pub mod text;
 
 pub use app::run;
