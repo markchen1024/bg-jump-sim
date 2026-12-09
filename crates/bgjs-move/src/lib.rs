@@ -7,6 +7,7 @@
 
 pub mod body;
 pub mod consts;
+pub mod drive;
 pub mod mover;
 pub mod world;
 
@@ -14,5 +15,6 @@ pub mod world;
 pub mod testkit;
 
 pub use body::{Body, Intent, Outcome};
+pub use drive::{intent, pilot_step, turned, Controls, Pilot, Speeds};
 pub use mover::{body_shape, fall_step, step};
 pub use world::{colliders, exclude_engine_colliders, meshes, spawn_colliders, SetCollider};
