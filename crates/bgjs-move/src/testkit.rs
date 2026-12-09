@@ -30,6 +30,10 @@ pub fn empty_world() -> App {
         PhysicsPlugins::new(bevy::app::PostUpdate),
     ));
     app.init_asset::<Mesh>();
+    // What `App::run` does before its first frame, and `update` alone does not: the physics
+    // plugins add resources of their own there, which a second frame's step reads.
+    app.finish();
+    app.cleanup();
     app
 }
 

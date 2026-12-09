@@ -15,4 +15,6 @@ testkit = []
 [dependencies]
 avian3d = "0.6"
 bevy.workspace = true
+benilla-assets = { path = "../benilla-assets", default-features = false }
 benilla-world = { path = "../benilla-world" }
+bgjs-collision = { path = "../bgjs-collision" }

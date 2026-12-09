@@ -8,9 +8,11 @@
 pub mod body;
 pub mod consts;
 pub mod mover;
+pub mod world;
 
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
 
 pub use body::{Body, Intent, Outcome};
 pub use mover::{body_shape, fall_step, step};
+pub use world::{colliders, exclude_engine_colliders, meshes, spawn_colliders, SetCollider};
