@@ -67,14 +67,26 @@ pub const ALL: &[KeyLine] = &[
         "可站立坡度的上限 -1° / +1°",
         "walkable slope limit, a degree down / up",
     ),
-    line("M", "在选中的点上做标记", "mark the selected point"),
-    line("B", "把当前镜头存成书签", "keep the camera as a bookmark"),
+    line(
+        "M",
+        "在选中的点上做标记（立刻存盘）",
+        "mark the selected point (saved at once)",
+    ),
+    line(
+        "B",
+        "把当前镜头存成书签（立刻存盘）",
+        "keep the camera as a bookmark (saved at once)",
+    ),
     line(
         "PageDown / PageUp",
         "下一个 / 上一个镜头书签",
         "next / previous bookmark",
     ),
-    line("F11", "保存标记和书签", "save markers and bookmarks"),
+    line(
+        "F11",
+        "再存一次标记和书签",
+        "save markers and bookmarks again",
+    ),
     line("F12", "重新读标记文件", "read the marker file again"),
 ];
 

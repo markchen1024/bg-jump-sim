@@ -27,7 +27,8 @@ const MARKER_HEIGHT: f32 = 2.0;
 const HEADER: &str = "\
 # bg-jump-sim: marked points and saved camera positions for one map.
 # Positions are in the game's world yards: x north, y west, z up; yaw and pitch in radians.
-# Edit freely, the names above all. F12 in the program reads this file again.
+# Edit freely, the names above all. The program reads this file again before it adds to it,
+# and on F12; a file it cannot read it keeps beside this one and does not write over.
 ";
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -187,10 +188,8 @@ pub fn demo_path() -> PathBuf {
     folder().join("markers-demo.toml")
 }
 
-/// Writes the file whole or not at all: to a temporary file beside it, which then takes its
-/// place.
-pub fn save(path: &Path, file: &MarkerFile) -> Result<()> {
-    let text = try_text(file)?;
+/// Writes `text` to a temporary file beside `path`, making the folder when it is not there.
+fn write_tmp(path: &Path, text: &str) -> Result<PathBuf> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
     }
@@ -198,15 +197,28 @@ pub fn save(path: &Path, file: &MarkerFile) -> Result<()> {
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
     std::fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
-    std::fs::rename(&tmp, path)
+    Ok(tmp)
+}
+
+/// Has the temporary file take the place of `path`; on failure the temporary file is removed.
+fn put_in_place(tmp: &Path, path: &Path) -> Result<()> {
+    std::fs::rename(tmp, path)
         .inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = std::fs::remove_file(tmp);
         })
         .with_context(|| format!("putting {} in place", path.display()))
 }
 
-/// Gives a file this program could not read another name beside it, the first free of
-/// `<name>.unread-<n>.toml`, so that a save does not write over what someone typed.
+/// Writes the file whole or not at all: to a temporary file beside it, which then takes its
+/// place.
+pub fn save(path: &Path, file: &MarkerFile) -> Result<()> {
+    let tmp = write_tmp(path, &try_text(file)?)?;
+    put_in_place(&tmp, path)
+}
+
+/// Gives a file whose contents this program does not have in memory another name beside it,
+/// the first free of `<name>.unread-<n>.toml`, so that a save does not write over what someone
+/// typed.
 fn set_aside(path: &Path) -> Result<PathBuf> {
     let stem = path
         .file_stem()
@@ -311,9 +323,9 @@ pub struct Markers {
     pub dirty: bool,
     /// What the last thing done came to.
     pub message: Option<Note>,
-    /// The file on disk is one this program could not read. A save gives it another name
-    /// first.
-    pub disk_unread: bool,
+    /// The file's text as it was last read or written here. A file on disk that reads
+    /// otherwise was changed by someone else, or never read, and is not written over.
+    synced: Option<String>,
     /// The bookmark the camera was last sent to.
     pub at_bookmark: Option<usize>,
     /// A reread was asked for over unsaved changes, and waits to be asked for again.
@@ -336,8 +348,8 @@ impl Markers {
             Ok(file) => {
                 let (m, b) = (file.markers.len(), file.bookmarks.len());
                 self.file = file;
+                self.synced = Some(text.to_string());
                 self.dirty = false;
-                self.disk_unread = false;
                 self.at_bookmark = None;
                 self.message = note(
                     format!("读入 {m} 个标记、{b} 个镜头"),
@@ -345,7 +357,6 @@ impl Markers {
                 );
             }
             Err(e) => {
-                self.disk_unread = true;
                 self.message = note(
                     format!("标记文件读不了，内存里的没动：{e:#}"),
                     format!("the marker file could not be read, and nothing was changed: {e:#}"),
@@ -361,16 +372,15 @@ impl Markers {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.reload_asked = false;
                 self.message = note(
-                    format!("还没有标记文件（F11 保存后才有）：{}", path.display()),
+                    format!("还没有标记文件（按 M 或 B 之后才有）：{}", path.display()),
                     format!(
-                        "there is no marker file yet (F11 writes one): {}",
+                        "there is no marker file yet (M or B writes one): {}",
                         path.display()
                     ),
                 );
             }
             Err(e) => {
                 self.reload_asked = false;
-                self.disk_unread = true;
                 self.message = note(
                     format!("标记文件读不了，内存里的没动：{e}"),
                     format!("the marker file could not be read, and nothing was changed: {e}"),
@@ -379,48 +389,136 @@ impl Markers {
         }
     }
 
-    /// Writes what is in memory to `path`. A file there that could not be read is kept under
-    /// another name.
-    pub fn store(&mut self, path: &Path) {
-        self.reload_asked = false;
-        let aside = if self.disk_unread && path.exists() {
+    /// Whether the file at `path` reads otherwise than it did when it was last read or written
+    /// here: someone edited it, or it was never read. A file that is not there has not changed.
+    pub fn disk_changed(&self, path: &Path) -> bool {
+        match std::fs::read(path) {
+            Ok(bytes) => self.synced.as_ref().map(String::as_bytes) != Some(bytes.as_slice()),
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        }
+    }
+
+    /// Writes what is in memory to `path`, and gives back the new name of a file that was there
+    /// and was not this program's to write over. The new text is safely on disk before anything
+    /// is moved, so a write that fails leaves the folder as it was.
+    fn write_out(&mut self, path: &Path) -> Result<Option<PathBuf>> {
+        let text = try_text(&self.file)?;
+        let tmp = write_tmp(path, &text)?;
+        let aside = if self.disk_changed(path) {
             match set_aside(path) {
                 Ok(aside) => Some(aside),
                 Err(e) => {
-                    self.message = note(format!("没保存：{e:#}"), format!("not saved: {e:#}"));
-                    return;
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(e);
                 }
             }
         } else {
             None
         };
-        match save(path, &self.file) {
-            Ok(()) => {
-                self.dirty = false;
-                self.disk_unread = false;
-                self.message = match aside {
-                    None => note(
-                        format!("已保存：{}", path.display()),
-                        format!("saved: {}", path.display()),
-                    ),
-                    Some(aside) => note(
-                        format!(
-                            "已保存：{}；原来读不了的文件改名为 {}",
-                            path.display(),
-                            aside.display()
-                        ),
-                        format!(
-                            "saved: {}; the file that could not be read is now {}",
-                            path.display(),
-                            aside.display()
-                        ),
-                    ),
-                };
-            }
-            Err(e) => {
-                self.message = note(format!("没保存：{e:#}"), format!("not saved: {e:#}"));
-            }
+        if let Err(e) = put_in_place(&tmp, path) {
+            // Put the file that was there back; when even that fails, say where it is.
+            return Err(match aside {
+                Some(aside) if std::fs::rename(&aside, path).is_err() => e.context(format!(
+                    "the file that was there is now {}",
+                    aside.display()
+                )),
+                _ => e,
+            });
         }
+        self.synced = Some(text);
+        self.dirty = false;
+        Ok(aside)
+    }
+
+    /// Writes what is in memory to `path`. A file there that this program has not read, or
+    /// that was edited since, is kept under another name.
+    pub fn store(&mut self, path: &Path) {
+        self.reload_asked = false;
+        self.message = match self.write_out(path) {
+            Ok(None) => note(
+                format!("已保存：{}", path.display()),
+                format!("saved: {}", path.display()),
+            ),
+            Ok(Some(aside)) => note(
+                format!(
+                    "已保存：{}；磁盘上那份没读进来的文件改名为 {}",
+                    path.display(),
+                    aside.display()
+                ),
+                format!(
+                    "saved: {}; the file on disk that was not read is now {}",
+                    path.display(),
+                    aside.display()
+                ),
+            ),
+            Err(e) => note(format!("没保存：{e:#}"), format!("not saved: {e:#}")),
+        };
+    }
+
+    /// The save key. With nothing unsaved here and a file that was edited outside, there is
+    /// nothing to write and something to read: it says so and leaves the file alone.
+    pub fn save_now(&mut self, path: &Path) {
+        if !self.dirty && self.disk_changed(path) {
+            self.reload_asked = false;
+            self.message = note(
+                "文件在外面改过，这里没有要保存的改动：按 F12 把它读进来",
+                "the file was changed outside and nothing here is unsaved: F12 reads it",
+            );
+            return;
+        }
+        self.store(path);
+    }
+
+    /// Before a change: a file edited outside since it was read is read again, so that the
+    /// change lands on top of the edits. Not over changes here that the file does not have.
+    fn take_in_edits(&mut self, path: &Path) {
+        if !self.dirty && self.disk_changed(path) {
+            self.load(path);
+        }
+    }
+
+    /// After a change: writes it at once. The message stays the one about the change, with a
+    /// word added when the writing did something worth knowing.
+    fn write_change(&mut self, path: &Path) {
+        let done = self.message.take();
+        let more = match self.write_out(path) {
+            Ok(None) => None,
+            Ok(Some(aside)) => note(
+                format!("磁盘上那份没读进来的文件改名为 {}", aside.display()),
+                format!(
+                    "the file on disk that was not read is now {}",
+                    aside.display()
+                ),
+            ),
+            Err(e) => note(
+                format!("但没保存：{e:#}（F11 再试）"),
+                format!("but not saved: {e:#} (F11 tries again)"),
+            ),
+        };
+        self.message = match (done, more) {
+            (Some(done), Some(more)) => note(
+                format!("{}；{}", done.zh, more.zh),
+                format!("{}; {}", done.en, more.en),
+            ),
+            (done, more) => done.or(more),
+        };
+    }
+
+    /// Marks the selected point and writes the file.
+    pub fn mark(&mut self, path: &Path, set: &CollisionSet, selection: &Selection) {
+        self.take_in_edits(path);
+        let before = self.file.markers.len();
+        self.add_marker(set, selection);
+        if self.file.markers.len() > before {
+            self.write_change(path);
+        }
+    }
+
+    /// Keeps a camera as a bookmark and writes the file.
+    pub fn bookmark(&mut self, path: &Path, at: Vec3, yaw: f32, pitch: f32) {
+        self.take_in_edits(path);
+        self.add_bookmark(at, yaw, pitch);
+        self.write_change(path);
     }
 
     /// Whether the file may be read again now. Over unsaved changes it asks first, and says
@@ -459,8 +557,8 @@ impl Markers {
             return;
         };
         self.message = note(
-            format!("标记了“{}”（F11 保存）", marker.name),
-            format!("marked \"{}\" (F11 saves)", marker.name),
+            format!("标记了“{}”", marker.name),
+            format!("marked \"{}\"", marker.name),
         );
         self.file.markers.push(marker);
         self.dirty = true;
@@ -476,10 +574,7 @@ impl Markers {
             .map(|b| b.name.as_str())
             .collect();
         let name = next_name("镜头", &taken);
-        self.message = note(
-            format!("存了“{name}”（F11 保存）"),
-            format!("kept \"{name}\" (F11 saves)"),
-        );
+        self.message = note(format!("存了“{name}”"), format!("kept \"{name}\""));
         self.file.bookmarks.push(Bookmark {
             name,
             pos: bevy_to_wow(at).map(|c| rounded(c, 1000.0)),
@@ -553,7 +648,7 @@ fn marker_keys(
     {
         match action {
             MarkerAction::AddMarker => match &world {
-                Some(world) => markers.add_marker(&world.0, &selection),
+                Some(world) => markers.mark(&path.0, &world.0, &selection),
                 None => {
                     markers.message = note(
                         "碰撞面还没载入，没有可标记的点",
@@ -563,7 +658,7 @@ fn marker_keys(
             },
             MarkerAction::AddBookmark => {
                 if let Ok((at, cam)) = cam.single() {
-                    markers.add_bookmark(at.translation, cam.yaw, cam.pitch);
+                    markers.bookmark(&path.0, at.translation, cam.yaw, cam.pitch);
                 }
             }
             MarkerAction::NextBookmark | MarkerAction::PreviousBookmark => {
@@ -577,7 +672,7 @@ fn marker_keys(
                     cam.pitch = pitch;
                 }
             }
-            MarkerAction::Save => markers.store(&path.0),
+            MarkerAction::Save => markers.save_now(&path.0),
             MarkerAction::Reload => {
                 if markers.may_reload() {
                     markers.load(&path.0);
@@ -746,13 +841,12 @@ mod tests {
             m.reload_from(bad, 489);
             assert_eq!(m.file.markers, [marker("点 1")], "{bad}");
             assert!(m.message.is_some(), "{bad}");
-            assert!(m.disk_unread, "{bad}");
         }
         // A good file takes its place.
         m.dirty = true;
         m.reload_from(&to_text(&sample()), 489);
         assert_eq!(m.file, sample());
-        assert!(!m.dirty && !m.disk_unread);
+        assert!(!m.dirty);
     }
 
     #[test]
@@ -798,11 +892,11 @@ mod tests {
 
         let mut m = Markers::for_map(489);
         m.load(&path);
-        assert!(m.disk_unread && m.message.is_some());
+        assert!(m.disk_changed(&path) && m.message.is_some());
         m.file.markers.push(marker("点 1"));
         m.dirty = true;
         m.store(&path);
-        assert!(!m.dirty && !m.disk_unread);
+        assert!(!m.dirty && !m.disk_changed(&path));
         assert_eq!(parse(&read(&path), 489).unwrap().markers, [marker("点 1")]);
         assert_eq!(read(&dir.join("markers-489.unread-1.toml")), slip);
 
@@ -834,7 +928,8 @@ mod tests {
         m.dirty = true;
         m.load(&dir.join("markers-489.toml"));
         assert_eq!(m.file.markers.len(), 1);
-        assert!(m.dirty && !m.disk_unread && m.message.is_some());
+        assert!(m.dirty && m.message.is_some());
+        assert!(!m.disk_changed(&dir.join("markers-489.toml")));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -849,6 +944,157 @@ mod tests {
         m.store(&dir.join("bgjs").join("markers-489.toml"));
         assert!(m.dirty && m.message.is_some());
         assert_eq!(read(&dir.join("bgjs")), "in the way");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A marker file with the sample in it, read into memory.
+    fn loaded(tag: &str) -> (PathBuf, PathBuf, Markers) {
+        let dir = scratch_dir(tag);
+        let path = dir.join("markers-489.toml");
+        save(&path, &sample()).unwrap();
+        let mut m = Markers::for_map(489);
+        m.load(&path);
+        assert!(!m.disk_changed(&path));
+        (dir, path, m)
+    }
+
+    /// Renames the first point in the file, as someone with an editor would.
+    fn rename_on_disk(path: &Path) -> String {
+        let edited = read(path).replace("点 1", "桥头");
+        assert_ne!(edited, read(path));
+        std::fs::write(path, &edited).unwrap();
+        edited
+    }
+
+    #[test]
+    fn a_file_edited_since_it_was_read_is_not_written_over() {
+        let (dir, path, mut m) = loaded("edited");
+        let edited = rename_on_disk(&path);
+        assert!(m.disk_changed(&path));
+
+        // With changes here that the file does not have, a save keeps the edited file beside
+        // its own.
+        m.add_bookmark(Vec3::ZERO, 0.0, 0.0);
+        m.store(&path);
+        assert!(!m.dirty && !m.disk_changed(&path));
+        assert_eq!(read(&dir.join("markers-489.unread-1.toml")), edited);
+        assert!(m.message.as_ref().unwrap().zh.contains("unread-1"));
+        assert_eq!(parse(&read(&path), 489).unwrap().bookmarks.len(), 2);
+
+        // What the program wrote itself it writes over.
+        m.add_bookmark(Vec3::ZERO, 0.0, 0.0);
+        m.store(&path);
+        assert_eq!(
+            names_in(&dir),
+            ["markers-489.toml", "markers-489.unread-1.toml"]
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_save_key_with_nothing_unsaved_leaves_a_file_edited_outside_alone() {
+        let (dir, path, mut m) = loaded("savekey");
+        let edited = rename_on_disk(&path);
+        m.message = None;
+        m.save_now(&path);
+        assert_eq!(read(&path), edited);
+        assert_eq!(names_in(&dir), ["markers-489.toml"]);
+        assert!(m.message.as_ref().unwrap().zh.contains("F12"));
+        // F12 then takes the edit in.
+        assert!(m.may_reload());
+        m.load(&path);
+        assert_eq!(m.file.markers[0].name, "桥头");
+        // With nothing changed anywhere, the key saves.
+        m.save_now(&path);
+        assert!(m.message.as_ref().unwrap().zh.contains("已保存"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_mark_or_a_bookmark_is_written_at_once() {
+        let d = CollisionSet::demo();
+        let index = PickIndex::new(&d);
+        let dir = scratch_dir("atonce");
+        let path = dir.join("bgjs").join("markers-489.toml");
+        let mut m = Markers::for_map(489);
+        // Nothing selected: nothing marked, and nothing written.
+        m.mark(&path, &d, &Selection::default());
+        assert!(!path.exists());
+
+        let selection = Selection {
+            current: pick(&d, &index, &|_| true, [-15.0, 0.0, 50.0], [0.0, 0.0, -1.0]),
+            anchor: None,
+        };
+        m.mark(&path, &d, &selection);
+        assert!(m.message.as_ref().unwrap().zh.contains("点 1"));
+        m.bookmark(&path, Vec3::ZERO, 0.0, 0.0);
+        assert!(!m.dirty);
+        let on_disk = parse(&read(&path), 489).unwrap();
+        assert_eq!((on_disk.markers.len(), on_disk.bookmarks.len()), (1, 1));
+        // The message is of what was done, not of the saving.
+        assert!(m.message.as_ref().unwrap().zh.contains("镜头 1"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_change_lands_on_top_of_edits_made_outside() {
+        let (dir, path, mut m) = loaded("ontop");
+        rename_on_disk(&path);
+        m.bookmark(&path, Vec3::ZERO, 0.0, 0.0);
+        let on_disk = parse(&read(&path), 489).unwrap();
+        assert_eq!(on_disk.markers[0].name, "桥头");
+        assert_eq!(on_disk.bookmarks.len(), 2);
+        assert_eq!(names_in(&dir), ["markers-489.toml"]);
+
+        // An edit that cannot be read is kept beside the file, and the change still lands.
+        std::fs::write(&path, "a slip [[[").unwrap();
+        m.bookmark(&path, Vec3::ZERO, 0.0, 0.0);
+        assert_eq!(read(&dir.join("markers-489.unread-1.toml")), "a slip [[[");
+        assert_eq!(parse(&read(&path), 489).unwrap().bookmarks.len(), 3);
+        let said = m.message.as_ref().unwrap();
+        assert!(
+            said.zh.contains("镜头 3") && said.zh.contains("unread-1"),
+            "{}",
+            said.zh
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_written_stays_and_says_so() {
+        let dir = scratch_dir("stays");
+        std::fs::write(dir.join("bgjs"), "in the way").unwrap();
+        let path = dir.join("bgjs").join("markers-489.toml");
+        let mut m = Markers::for_map(489);
+        m.bookmark(&path, Vec3::ZERO, 0.0, 0.0);
+        assert!(m.dirty);
+        assert_eq!(m.file.bookmarks.len(), 1);
+        let said = m.message.as_ref().unwrap();
+        assert!(
+            said.zh.contains("镜头 1") && said.zh.contains("没保存"),
+            "{}",
+            said.zh
+        );
+        assert!(said.en.contains("not saved"), "{}", said.en);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_the_file_on_disk_where_it_was() {
+        let dir = scratch_dir("inplace");
+        let path = dir.join("markers-489.toml");
+        std::fs::write(&path, "a slip [[[").unwrap();
+        // The temporary file's name is taken by a folder, so nothing can be written.
+        std::fs::create_dir(dir.join("markers-489.toml.tmp")).unwrap();
+        let mut m = Markers::for_map(489);
+        m.load(&path);
+        m.add_bookmark(Vec3::ZERO, 0.0, 0.0);
+        m.store(&path);
+        assert!(m.dirty);
+        assert!(m.message.as_ref().unwrap().zh.contains("没保存"));
+        // The file that could not be read was not moved out of the way for nothing.
+        assert_eq!(read(&path), "a slip [[[");
+        assert_eq!(names_in(&dir), ["markers-489.toml", "markers-489.toml.tmp"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

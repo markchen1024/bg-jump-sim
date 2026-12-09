@@ -55,11 +55,16 @@ The same list is on screen; F1 shows and hides it.
 | F9 | air walls and fences only |
 | F10 | highlight the faces whose rule is inferred |
 | [ / ] | walkable slope limit, a degree down / up |
-| M | mark the selected point |
-| B | keep the camera as a bookmark |
+| M | mark the selected point; written to the marker file at once |
+| B | keep the camera as a bookmark; written at once |
 | PageDown / PageUp | next / previous bookmark |
-| F11 | save markers and bookmarks (`bgjs/markers-<map>.toml`, which can be edited by hand) |
+| F11 | save markers and bookmarks again, after a save that failed |
 | F12 | read the marker file again |
+
+Markers and bookmarks live in `bgjs/markers-<map>.toml` beside the project, which can be edited
+by hand while the program runs: it reads the file again before it adds to it. A file it cannot
+read, or one edited while it held changes of its own, is never written over; it is kept beside
+the new one as `markers-<map>.unread-<n>.toml`.
 
 benilla's own viewer, unmodified, for comparison:
 `$env:WOW_MAP = "489"; cargo run -p benilla-worldview`.
