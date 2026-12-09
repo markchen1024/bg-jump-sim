@@ -8,6 +8,11 @@ use bevy::prelude::*;
 /// How many finished flights' paths are kept to draw.
 pub const TRAILS_KEPT: usize = 5;
 
+/// The shortest time off the ground that counts as a flight, in seconds. A body leaves the
+/// ground for a step or two when it bumps a slope too steep for it, and that is no jump to read
+/// out in place of the last one.
+pub const SHORTEST_FLIGHT: f32 = 0.1;
+
 /// One flight, from the last place the body stood to the first place it stood again. Measured
 /// step to step, so a sixtieth of a second and one step's run coarse at the usual rate.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,6 +68,8 @@ impl Recorder {
             self.trail.push(pos);
             self.top = self.top.max(pos.y);
             self.seconds += dt;
+        } else if !self.trail.is_empty() && self.seconds + dt < SHORTEST_FLIGHT {
+            self.trail.clear();
         } else if !self.trail.is_empty() {
             let from = self.trail[0];
             self.trail.push(pos);
@@ -135,6 +142,30 @@ mod tests {
         assert_eq!(j.take_off_speed, 7.0);
         assert_eq!(j.from, Vec3::new(5.0, 2.0, 0.0));
         assert!((j.to.z + j.across).abs() < 1e-4 && j.to.y == 2.0);
+    }
+
+    #[test]
+    fn a_blip_off_the_ground_is_no_flight() {
+        let mut r = Recorder::default();
+        let at = Vec3::new(1.0, 0.0, 1.0);
+        r.feed(at, 7.0, true, DT);
+        // Two steps of leaving the ground, as a body does bumping a slope too steep for it.
+        for _ in 0..2 {
+            r.feed(at, 7.0, false, DT);
+        }
+        r.feed(at, 7.0, true, DT);
+        assert_eq!(r.last, None);
+        assert!(r.trails.is_empty() && r.trail.is_empty());
+        // The flight before it stays the one read out.
+        flown(&mut r, at, 7.0, 7.955_547);
+        let jump = r.last;
+        assert!(jump.is_some());
+        for _ in 0..2 {
+            r.feed(at, 7.0, false, DT);
+        }
+        r.feed(at, 7.0, true, DT);
+        assert_eq!(r.last, jump);
+        assert_eq!(r.trails.len(), 1);
     }
 
     #[test]

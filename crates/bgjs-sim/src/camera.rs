@@ -39,11 +39,12 @@ pub fn parse_at(s: &str) -> Option<[f32; 3]> {
     Some(c)
 }
 
-/// Where the viewer opens on `map` when nothing says otherwise: the demo scene sits at the
-/// origin, Warsong Gulch opens at midfield, and any other map at benilla's own boot anchor.
+/// Where the viewer opens on `map` when nothing says otherwise: the demo scene on its practice
+/// yard, a run-up south of the crate a character must jump onto, so that Enter and then W and
+/// Space try a jump; Warsong Gulch at midfield; and any other map at benilla's own boot anchor.
 pub fn default_start(map: u32, demo: bool) -> [f32; 3] {
     if demo {
-        [0.0, 0.0, 0.0]
+        [-14.0, -30.5, 0.0]
     } else if map == WARSONG_MAP {
         WARSONG_MIDFIELD
     } else {
@@ -185,6 +186,7 @@ mod tests {
     #[test]
     fn warsong_opens_at_midfield() {
         assert_eq!(default_start(489, false), [1227.0, 1457.0, 330.0]);
-        assert_eq!(default_start(489, true), [0.0, 0.0, 0.0]);
+        // The demo opens on the practice yard, a run-up south of the crate to jump onto.
+        assert_eq!(default_start(489, true), [-14.0, -30.5, 0.0]);
     }
 }

@@ -220,9 +220,60 @@ mod tests {
     #[test]
     fn the_practice_tower_holds_a_body_twenty_yards_up() {
         let mut app = demo_world();
-        // The tower stands over x 6..14, y -40..-32.
-        let end = walk(&mut app, [10.0, -36.0, 20.5], [0.0; 3], 0);
+        // The tower stands over x -18..-10, y -70..-62.
+        let end = walk(&mut app, [-14.0, -66.0, 20.5], [0.0; 3], 0);
         assert!((end[2] - 20.0).abs() < 0.06, "came to rest at {}", end[2]);
+    }
+
+    /// Runs a body north off the practice tower and says where it stands when it has come
+    /// down (WoW), and how long the fall took in seconds.
+    fn off_the_tower(app: &mut App, speed: f32, slow_fall: bool) -> ([f32; 3], f32) {
+        testkit::run(app, move |world| {
+            let shape = body_shape();
+            let tick = Duration::from_secs_f32(1.0 / 60.0);
+            let mut body = Body::at(wow_to_bevy([-14.0, -66.0, 20.05]));
+            body.slow_fall = slow_fall;
+            let run = Intent {
+                dir: wow_to_bevy([1.0, 0.0, 0.0]),
+                speed,
+                jump: false,
+                nudge_speed: WALK_SPEED,
+            };
+            let mut falling = 0;
+            for _ in 0..1200 {
+                let outcome = step(&mut body, world, &shape, &run, tick);
+                if !outcome.grounded {
+                    falling += 1;
+                } else if falling > 0 {
+                    break;
+                }
+            }
+            (bevy_to_wow(body.pos), falling as f32 / 60.0)
+        })
+    }
+
+    #[test]
+    fn a_run_off_the_practice_tower_comes_down_in_the_yard() {
+        let mut app = demo_world();
+        // Twenty yards of free fall take 1.44 s; held to 7 yd/s it is about twice that.
+        let (free, free_time) = off_the_tower(&mut app, RUN_SPEED, false);
+        assert!(free[2].abs() < 0.06 && free[0] < 40.0, "free: {free:?}");
+        assert!(
+            (free_time - 1.44).abs() < 0.08,
+            "free fall took {free_time}"
+        );
+        let (slow, slow_time) = off_the_tower(&mut app, RUN_SPEED, true);
+        assert!(slow[2].abs() < 0.06 && slow[0] < 40.0, "slowed: {slow:?}");
+        assert!(
+            (slow_time - 3.04).abs() < 0.1,
+            "slowed, it took {slow_time}"
+        );
+        // And with rocket boots on as well, the furthest the shipped effects carry a body.
+        let (far, _) = off_the_tower(&mut app, RUN_SPEED * 1.7, true);
+        assert!(
+            far[2].abs() < 0.06 && far[0] < 40.0,
+            "boots and cloak: {far:?}"
+        );
     }
 
     #[test]

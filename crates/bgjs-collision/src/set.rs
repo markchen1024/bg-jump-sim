@@ -124,15 +124,19 @@ impl CollisionSet {
                 .map(move |(i, t)| (i as u32, t, class))
         };
 
-        // Level ground in 5-yard cells: 40 yards square about the origin, and as much again to
-        // the east of it for the yard to practise in.
+        // Level ground in 5-yard cells: 40 yards square about the origin, and east of it 60
+        // yards square for the yard to practise in.
         let mut ground = Vec::new();
-        for r in 0..8 {
-            for c in 0..16 {
-                let (x0, y0) = (-20.0 + r as f32 * 5.0, -60.0 + c as f32 * 5.0);
-                ground.extend(level_quad([x0, y0], [x0 + 5.0, y0 + 5.0], 0.0));
+        let mut cells = |south: f32, east: f32, n: usize| {
+            for r in 0..n {
+                for c in 0..n {
+                    let (x0, y0) = (south + r as f32 * 5.0, east + c as f32 * 5.0);
+                    ground.extend(level_quad([x0, y0], [x0 + 5.0, y0 + 5.0], 0.0));
+                }
             }
-        }
+        };
+        cells(-20.0, -20.0, 8);
+        cells(-20.0, -80.0, 12);
         set.push(
             source(SourceKind::Terrain, "", 0, 0),
             Confidence::Verified,
@@ -245,13 +249,14 @@ impl CollisionSet {
                 numbered(tris, FaceClass::Visible),
             );
         }
-        // A tower twenty yards up, to fall from. Nothing leads up it: a character is put on
-        // its top.
+        // A tower twenty yards up at the yard's south end, to fall from, with fifty yards of
+        // ground north of it to come down on. Nothing leads up it: a character is put on its
+        // top.
         set.push(
             source(SourceKind::WmoGroup, "demo\\tower.wmo", 9, 0),
             Confidence::Verified,
             numbered(
-                box_tris([6.0, -40.0, 0.0], [14.0, -32.0, 20.0]),
+                box_tris([-18.0, -70.0, 0.0], [-10.0, -62.0, 20.0]),
                 FaceClass::Visible,
             ),
         );
@@ -406,14 +411,17 @@ mod tests {
     #[test]
     fn the_demo_scene_has_a_yard_to_practise_in() {
         let d = CollisionSet::demo();
-        // East of the first ground, level ground as far as y = -60.
+        // East of the first ground, level ground as far as y = -80, and north as far as x = 40.
         let ground = tops(&d, 0.0);
-        assert!(ground.iter().any(|(_, y)| y[0] == -60.0));
+        assert!(ground.iter().any(|(_, y)| y[0] == -80.0));
+        assert!(ground.iter().any(|(x, y)| x[1] == 40.0 && y[0] == -80.0));
         // Nothing of the yard stands inside the fence of the chunk that cannot be entered,
         // which lies north of x = 26.
         for height in [0.9, 1.5, 1.9, 2.4, 2.0, 20.0] {
             assert!(
-                tops(&d, height).iter().all(|(x, _)| x[1] <= 20.0),
+                tops(&d, height)
+                    .iter()
+                    .all(|(x, y)| x[1] <= 20.0 && y[1] <= -20.0),
                 "{height}"
             );
         }
@@ -425,8 +433,9 @@ mod tests {
                 "the crate {height} yd tall: {top:?}"
             );
         }
-        // A tower twenty yards up.
-        assert!(!tops(&d, 20.0).is_empty());
+        // A tower twenty yards up, with fifty yards of the yard north of it to come down on.
+        let tower = tops(&d, 20.0);
+        assert!(tower.iter().all(|(x, _)| *x == [-18.0, -10.0]) && !tower.is_empty());
         // Two decks two yards up with six yards of nothing between them.
         let decks = tops(&d, 2.0);
         assert!(decks.iter().any(|(x, _)| *x == [-13.0, -3.0]), "{decks:?}");

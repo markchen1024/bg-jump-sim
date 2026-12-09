@@ -87,7 +87,7 @@ they last. They live in `bgjs/effects.toml` beside the project, written with the
 the first time the program runs; edit it and press F12.
 
 The demo scene (`BGJS_DEMO=1`) has a yard east of its first ground to practise in: crates 0.9,
-1.5, 1.9 and 2.4 yd tall, two decks with a 6-yd gap between them, and a tower 20 yd up that a
+1.5, 1.9 and 2.4 yd tall, two decks with a 6-yd gap between them, and at its south end a tower 20 yd up that a
 character is put on top of by pointing the camera at it and pressing Enter.
 
 Markers and bookmarks live in `bgjs/markers-<map>.toml` beside the project, which can be edited
