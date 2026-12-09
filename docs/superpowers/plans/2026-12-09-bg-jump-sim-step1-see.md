@@ -695,6 +695,7 @@ pub struct HudPlugin;
 - [ ] `$env:WOW_DATA=<路径>; $env:WOW_MAP="489"; cargo run -p benilla-worldview`：benilla 原样把战歌画出来（设计第 7 节“最先”）。
 - [ ] `cargo test -p bgjs-collision --test warsong`：两个测试真的跑了并通过；看打印的统计，`failed` 为空，`missing` 逐个看原因。
 - [ ] `$env:WOW_MAP="489"; cargo run -p bgjs-sim`：叠加层和画面对得齐（地面、墙、屋顶），没有整体错位；调 `OVERLAY_DEPTH_BIAS` 到不闪。
+- [ ] F4 切到“只看碰撞面”时，真实的地形和建筑确实不画了（演示场景里没有世界可关，只验证了这一档本身画得对）。
 - [ ] Mark 指出的至少一处已知空气墙，以“空气墙”一类出现在正确的位置。
 - [ ] Mark 存几个标记点，F11 保存，重启后还在。
 - [ ] 把 `wmo_unreachable`（benilla 会撞、真客户端不撞的面数）和各类面数报给 Mark。
