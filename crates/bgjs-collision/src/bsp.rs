@@ -72,8 +72,10 @@ pub fn bsp_reachable(mobn: &[u8], mobr: &[u8]) -> BspReach {
             match start.checked_add(count).filter(|&end| end <= n_refs) {
                 Some(end) => reach.faces.extend(
                     mobr[start * 2..end * 2]
-                        .chunks_exact(2)
-                        .map(|r| u16::from_le_bytes([r[0], r[1]])),
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|r| u16::from_le_bytes(*r)),
                 ),
                 None => reach.malformed += 1,
             }
