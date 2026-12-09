@@ -1,8 +1,8 @@
 -- BgJumpSim: the chores between logging in and practising jumps in Warsong Gulch alone, on a
 -- 1.12.1 server of your own where the character's account is an administrator.
 --
---   /wsg    into Warsong Gulch: solo matches on, to the battlemaster, queue, enter, and the
---           match started at once, so the gates open
+--   /wsg    into Warsong Gulch: solo matches on, to the battlemaster, queue, enter. Typed
+--           inside a battleground it starts the match, which opens the gates
 --   /kit    the jump kit into the bags, and every cooldown cleared
 --   /cd     every cooldown cleared
 --   /spot   remember where the character stands
@@ -10,6 +10,9 @@
 --   /mid    to the middle of the field    (these three inside the match only)
 --   /hbase  to the Horde flag room
 --   /abase  to the Alliance flag room
+--
+-- A match is started as soon as the character stands on a battleground, and rocket boots or
+-- the cloak that are worn never stay on cooldown: this is for trying one jump many times.
 --
 -- Written in the 1.12 dialect (Lua 5.0: `this`, `event`, `arg1`). Every server command goes
 -- out as a chat line that starts with a dot, the way a player types one.
@@ -27,12 +30,14 @@ BgJumpSim.MASTERS = {
 -- Goblin Rocket Boots, Gnomish Rocket Boots, Parachute Cloak.
 BgJumpSim.KIT = { 7189, 10724, 10518 }
 
--- Places on the Warsong Gulch map. With no height given the server puts the character on the
--- ground there.
+-- Places on the Warsong Gulch map. The server's `.go xyz` takes a height; its `.go xy` takes
+-- none and puts the character on the ground there. The flag rooms are where the server puts
+-- the flags, a yard and a half higher: a flag's own height is under the floor a character
+-- stands on, and a character put there falls through it.
 BgJumpSim.PLACES = {
-    mid = ".go xyz 1227 1457",
-    hbase = ".go xyz 916.02 1434.40 345.41",
-    abase = ".go xyz 1540.42 1481.32 351.83",
+    mid = ".go xy 1227 1457",
+    hbase = ".go xyz 916.02 1434.40 346.91",
+    abase = ".go xyz 1540.42 1481.32 353.33",
 }
 
 -- What the realm says when the solo-match lever goes on and off, in English and in German:
@@ -43,11 +48,30 @@ BgJumpSim.LEVER_OFF = { "normal playercount", "normale Spielerzahl" }
 -- Seconds between two server commands: each may depend on the one before it.
 BgJumpSim.STEP = 0.7
 
+-- Seconds between selecting the character itself and the command that needs it selected, and
+-- how many times that is tried.
+BgJumpSim.AIM = 0.3
+BgJumpSim.MOST_AIMS = 3
+
 -- How many times the solo-match lever is pulled before giving up on reading it.
 BgJumpSim.MOST_PULLS = 3
 
+-- Seconds the character stands on a battleground before its match is started, seconds until
+-- the start is sent again when the server shows no countdown, and how many times it is sent.
+BgJumpSim.START_AFTER = 3
+BgJumpSim.START_AGAIN = 5
+BgJumpSim.MOST_STARTS = 3
+
+-- Where the kit is worn (feet, back), seconds between two looks at its cooldowns, seconds
+-- left alone after clearing them, and the longest cooldown that is not an item's own.
+BgJumpSim.KIT_SLOTS = { 8, 15 }
+BgJumpSim.KIT_EVERY = 1
+BgJumpSim.KIT_REST = 3
+BgJumpSim.KIT_GLOBAL = 1.5
+
 local queue = {}
 local wait = 0
+local aims = 0
 -- How far a `/wsg` has got: nil (none under way), "lever", "master", "queued".
 local stage = nil
 local pulls = 0
@@ -55,6 +79,19 @@ local pulls = 0
 local asking = false
 -- The remembered spot: x, y, z as the server wrote them.
 local spot = nil
+-- Between the world coming up and the next loading screen.
+local in_world = false
+-- Seconds the character has stood on a battleground since it arrived.
+local dwell = 0
+-- Whether this arrival's match has been asked for, and whether the server's countdown showed
+-- that a start took.
+local asked = false
+local begun = false
+-- Seconds until the start goes out (again); nil while none is owed. And how many went out.
+local start_in = nil
+local starts = 0
+-- Seconds until the kit's cooldowns are looked at again.
+local kit_in = 0
 
 -- Where things stand, for a check from outside: the stage of a `/wsg`, how many server
 -- commands are still waiting to go out, and the remembered spot.
@@ -119,9 +156,20 @@ local function pull_lever()
     command(".debug bg")
 end
 
+-- A battleground stays shut for two minutes, and `.bg start` begins its match at once, gates
+-- and all. The server undoes a start that reaches it before its own first tick with the
+-- character on the map (that tick sets the two minutes), so the start waits until the
+-- character stands there, and is sent again until the server's countdown shows it took.
+local function start_match()
+    starts = 0
+    start_in = 0
+end
+
 function BgJumpSim.Wsg()
     if inside() then
-        say("already inside a battleground.")
+        asked = true
+        start_match()
+        say("starting the match, which opens the gates.")
         return
     end
     pulls = 0
@@ -130,10 +178,28 @@ function BgJumpSim.Wsg()
     pull_lever()
 end
 
--- Once for the server, and once for the cooldowns the client still shows.
+-- The server tells the client, so the buttons light up again too.
 local function clear_cooldowns()
     command(".cooldown clear")
-    command(".cooldown clearclientside")
+end
+
+-- Whether rocket boots or the cloak are worn and on a cooldown of their own.
+local function kit_cooling()
+    for i = 1, table.getn(BgJumpSim.KIT_SLOTS) do
+        local slot = BgJumpSim.KIT_SLOTS[i]
+        local link = GetInventoryItemLink("player", slot)
+        if link then
+            for k = 1, table.getn(BgJumpSim.KIT) do
+                if strfind(link, "item:" .. BgJumpSim.KIT[k] .. ":", 1, true) then
+                    local _, length = GetInventoryItemCooldown("player", slot)
+                    if length and length > BgJumpSim.KIT_GLOBAL then
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    return false
 end
 
 function BgJumpSim.Kit()
@@ -237,11 +303,77 @@ local function on_status()
             StaticPopup_Hide("CONFIRM_BATTLEFIELD_ENTRY")
         elseif status == "active" then
             stage = nil
-            -- The server holds a match shut for two minutes; this starts it now, gates and all.
-            command(".bg start")
-            say("inside, and the match is started: the gates open in a moment. /kit for the boots and the cloak.")
         end
     end
+end
+
+-- The server's countdown lines ("... begins in 1 minute", and so on) come one after another
+-- once a start has taken.
+local function on_countdown()
+    if start_in and starts > 0 then
+        start_in = nil
+        begun = true
+        say("the match is started: the gates are opening. The boots and the cloak stay ready.")
+    end
+end
+
+local function tend_match(elapsed)
+    if not inside() then
+        begun = false
+    end
+    if in_world and inside() then
+        dwell = dwell + elapsed
+        if not asked and not begun and dwell >= BgJumpSim.START_AFTER then
+            asked = true
+            start_match()
+        end
+    else
+        dwell = 0
+        asked = false
+    end
+    if not start_in then
+        return
+    end
+    start_in = start_in - elapsed
+    if start_in > 0 then
+        return
+    end
+    if starts >= BgJumpSim.MOST_STARTS then
+        start_in = nil
+        say("no countdown from the server: the match is under way already, or the start was refused. /wsg sends it again.")
+        return
+    end
+    starts = starts + 1
+    command(".bg start")
+    start_in = BgJumpSim.START_AGAIN
+end
+
+local function tend_kit(elapsed)
+    kit_in = kit_in - elapsed
+    if kit_in > 0 then
+        return
+    end
+    kit_in = BgJumpSim.KIT_EVERY
+    if in_world and table.getn(queue) == 0 and kit_cooling() then
+        clear_cooldowns()
+        kit_in = BgJumpSim.KIT_REST
+    end
+end
+
+-- Several of the server's commands (`.cooldown`, `.gps`, `.additem`) act on whatever the
+-- character has selected, and on the character itself only when that is itself or nothing:
+-- `/cd` with the battlemaster selected clears the battlemaster's cooldowns. So with something
+-- else selected the character selects itself first, and the command follows in a later frame,
+-- because the client tells the server of a new selection in its own time. After a few tries
+-- the command goes out whatever is selected.
+local function aimed()
+    if aims < BgJumpSim.MOST_AIMS and UnitExists("target") and not UnitIsUnit("target", "player") then
+        aims = aims + 1
+        TargetUnit("player")
+        return false
+    end
+    aims = 0
+    return true
 end
 
 local frame = CreateFrame("Frame")
@@ -250,9 +382,16 @@ frame:RegisterEvent("GOSSIP_SHOW")
 frame:RegisterEvent("BATTLEFIELDS_SHOW")
 frame:RegisterEvent("UPDATE_BATTLEFIELD_STATUS")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+frame:RegisterEvent("PLAYER_LEAVING_WORLD")
+frame:RegisterEvent("CHAT_MSG_BG_SYSTEM_NEUTRAL")
 frame:SetScript("OnEvent", function()
     if event == "CHAT_MSG_SYSTEM" then
         on_system(arg1)
+    elseif event == "CHAT_MSG_BG_SYSTEM_NEUTRAL" then
+        on_countdown()
+    elseif event == "PLAYER_LEAVING_WORLD" then
+        in_world = false
+        start_in = nil
     elseif event == "GOSSIP_SHOW" then
         on_gossip()
     elseif event == "BATTLEFIELDS_SHOW" then
@@ -260,6 +399,7 @@ frame:SetScript("OnEvent", function()
     elseif event == "UPDATE_BATTLEFIELD_STATUS" then
         on_status()
     elseif event == "PLAYER_ENTERING_WORLD" then
+        in_world = true
         if not BgJumpSim.greeted then
             BgJumpSim.greeted = true
             say("/wsg into Warsong Gulch alone  -  /kit boots and parachute  -  /cd cooldowns  -  /spot and /back  -  /mid /hbase /abase")
@@ -267,13 +407,20 @@ frame:SetScript("OnEvent", function()
     end
 end)
 frame:SetScript("OnUpdate", function()
+    tend_match(arg1)
+    tend_kit(arg1)
     if table.getn(queue) == 0 then
         return
     end
     wait = wait - arg1
-    if wait <= 0 then
+    if wait > 0 then
+        return
+    end
+    if aimed() then
         SendChatMessage(table.remove(queue, 1), "SAY")
         wait = BgJumpSim.STEP
+    else
+        wait = BgJumpSim.AIM
     end
 end)
 

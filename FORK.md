@@ -39,11 +39,27 @@ named by `-Character` (or `WOW_CHAR`). In the game:
 
 | Typed in chat | Does |
 |---|---|
-| `/wsg` | into Warsong Gulch alone: turns solo matches on, goes to your side's battlemaster, and after your right-click on the battlemaster takes the queue and the entry and starts the match at once, so the gates open |
+| `/wsg` | into Warsong Gulch alone: turns solo matches on, goes to your side's battlemaster, and after your right-click on the battlemaster takes the queue and the entry. Typed inside a battleground it starts the match |
 | `/kit` | Goblin Rocket Boots, Gnomish Rocket Boots and the Parachute Cloak into the bags; cooldowns cleared |
 | `/cd` | every cooldown cleared |
 | `/spot`, `/back` | remember where the character stands; return there |
 | `/mid`, `/hbase`, `/abase` | inside the match: to the middle of the field, the Horde flag room, the Alliance flag room |
+
+The addon also does three things unasked, because this is for trying one jump many times:
+
+- **The gates open by themselves.** The server holds a match shut for two minutes. Three seconds
+  after the character stands on the battleground the addon starts the match (`.bg start`), and
+  sends that again until the server's countdown shows it took. Sent any earlier it is lost: the
+  server's first tick with the character on the map sets the two minutes again.
+- **Rocket boots and the cloak stay ready.** Whenever a pair of rocket boots or the cloak that is
+  worn goes on cooldown (thirty seconds from putting it on, minutes from using it), every cooldown
+  is cleared, within about a second.
+- **Commands are aimed at the character.** The server's `.cooldown`, `.gps` and `.additem` act on
+  whatever is selected, so with something else selected the addon selects the character itself
+  first. The selection stays on the character afterwards.
+
+`play.ps1` keeps the game's log of a session in `Logs\play.log` under the client's state folder
+(`D:\bg-jump-sim-build\benilla-home` unless told otherwise), and the session before it beside it.
 
 | Key | Does |
 |---|---|

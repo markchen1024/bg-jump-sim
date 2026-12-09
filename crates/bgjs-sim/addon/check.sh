@@ -5,7 +5,9 @@
 #   WOW_DATA=<the 1.12.1 client's Data folder> sh crates/bgjs-sim/addon/check.sh
 #
 # Needs the harness built once:  cargo build -p benilla-app --example addon_harness
-# The harness seats a level 60 Human Warrior, so the battlemaster is the Alliance's.
+# The harness seats a level 60 Human Warrior, so the battlemaster is the Alliance's. It also
+# keeps a target dummy selected that no call deselects, so the check starts by saying that
+# nothing is selected.
 # A `--tick 1` is one frame a second long: the addon sends one waiting server command in it.
 set -eu
 
@@ -15,6 +17,9 @@ harness=${BGJS_HARNESS:-$target/debug/examples/addon_harness}
 
 out=$("$harness" "$here" --probe BgJumpSim \
     --eval 'return type(SlashCmdList.BGJSWSG) .. " " .. type(SlashCmdList.BGJSKIT) .. " " .. type(SlashCmdList.BGJSBACK)' \
+    --eval 'UnitExists = function() return false end; STARTS = 0; local send = SendChatMessage; SendChatMessage = function(line, kind) if line == ".bg start" then STARTS = STARTS + 1 end return send(line, kind) end; return "watching"' \
+    --eval 'for name, line in pairs(BgJumpSim.PLACES) do if not (string.find(line, "^%.go xy [%-%d%.]+ [%-%d%.]+$") or string.find(line, "^%.go xyz [%-%d%.]+ [%-%d%.]+ [%-%d%.]+$")) then return "place " .. name .. " is malformed: " .. line end end return "places well formed"' \
+    --eval 'return BgJumpSim.PLACES.hbase .. " | " .. BgJumpSim.PLACES.abase' \
     --eval 'BgJumpSim.Wsg(); return (BgJumpSim.State())' \
     --tick 1 --tick 1 \
     --event CHAT_MSG_SYSTEM 'Schlachtfelder sind auf normale Spielerzahl eingestellt.' \
@@ -28,16 +33,46 @@ out=$("$harness" "$here" --probe BgJumpSim \
     --event UPDATE_BATTLEFIELD_STATUS \
     --eval 'GetBattlefieldStatus = function(i) if i == 1 then return "active", "Warsong Gulch", 1 end return "none", "", 0 end; return "seated"' \
     --event UPDATE_BATTLEFIELD_STATUS \
-    --eval 'local stage, waiting = BgJumpSim.State(); return tostring(stage) .. " " .. waiting' \
-    --event UPDATE_BATTLEFIELD_STATUS \
-    --eval 'local stage, waiting = BgJumpSim.State(); return "again " .. waiting' \
-    --tick 1 \
+    --event PLAYER_LEAVING_WORLD \
+    --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 \
+    --eval 'return tostring((BgJumpSim.State())) .. " on the way " .. STARTS' \
+    --event PLAYER_ENTERING_WORLD \
+    --tick 1 --tick 1 \
+    --eval 'return "just arrived " .. STARTS' \
+    --tick 1 --tick 1 \
+    --eval 'return "settled " .. STARTS' \
+    --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 \
+    --eval 'return "no countdown " .. STARTS' \
+    --event CHAT_MSG_BG_SYSTEM_NEUTRAL 'The battle for Warsong Gulch begins in 1 minute.' \
+    --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 \
+    --eval 'return "countdown seen " .. STARTS' \
+    --eval 'BgJumpSim.Wsg(); return "asked inside"' \
+    --tick 1 --tick 1 \
+    --event CHAT_MSG_BG_SYSTEM_NEUTRAL 'Let the battle for Warsong Gulch begin!' \
+    --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 \
+    --eval 'return "by hand " .. STARTS' \
     --eval 'BgJumpSim.Spot(); return "asked"' \
     --tick 1 \
     --event CHAT_MSG_SYSTEM 'X: -12.500000 Y: 34.250000 Z: 5.000000 Orientation: 1.000000' \
     --eval 'local _, _, spot = BgJumpSim.State(); return spot[1] .. " " .. spot[2] .. " " .. spot[3]' \
     --eval 'BgJumpSim.Back(); BgJumpSim.Kit(); BgJumpSim.Cooldowns(); local _, waiting = BgJumpSim.State(); return waiting' \
+    --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 \
+    --eval 'LINES = ""; local send = SendChatMessage; SendChatMessage = function(line, kind) LINES = LINES .. line return send(line, kind) end; SELF = false; UnitExists = function(unit) return unit == "target" end; UnitIsUnit = function() return SELF end; TargetUnit = function(unit) LINES = LINES .. "<" .. unit .. ">" SELF = true end; BgJumpSim.Cooldowns(); return "something else selected"' \
+    --tick 1 \
+    --eval 'return "aiming [" .. LINES .. "]"' \
+    --tick 1 \
+    --eval 'local lines = LINES; LINES = ""; UnitExists = function() return false end; return "aimed [" .. lines .. "]"' \
+    --eval 'GetInventoryItemLink = function(unit, slot) if slot == 8 then return "|cff1eff00|Hitem:1234:0:0:0|h[Plain Boots]|h|r" end end; GetInventoryItemCooldown = function(unit, slot) if slot == 8 then return 100, 1800, 1 end return 0, 0, 1 end; return "other boots cooling"' \
+    --tick 1 --tick 1 --tick 1 --tick 1 \
+    --eval 'return "not the kit [" .. LINES .. "]"' \
+    --eval 'GetInventoryItemLink = function(unit, slot) if slot == 8 then return "|cff1eff00|Hitem:10724:0:0:0|h[Gnomish Rocket Boots]|h|r" end end; return "rocket boots cooling"' \
+    --tick 1 --tick 1 \
+    --eval 'return "the kit [" .. LINES .. "]"' \
+    --eval 'LINES = ""; GetInventoryItemLink = function() end; UnitExists = function(unit) return unit == "target" end; UnitIsUnit = function() return false end; TargetUnit = function() end; BgJumpSim.Spot(); return "a selection that stays"' \
     --tick 1 --tick 1 --tick 1 \
+    --eval 'return "held [" .. LINES .. "]"' \
+    --tick 1 \
+    --eval 'return "sent anyway [" .. LINES .. "]"' \
     2>&1) || { echo "$out"; echo "CHECK: the harness failed"; exit 1; }
 
 echo "$out"
@@ -50,6 +85,11 @@ want() {
 }
 # The slash commands are there.
 want '= function function function'
+# The server's `.go xyz` takes a height and its `.go xy` takes none: a place is one or the other.
+want '= places well formed'
+# A flag's own height is under the floor a character stands on, and a character put there falls
+# through it: the flag rooms are entered a yard and a half above the flags.
+want '= .go xyz 916.02 1434.40 346.91 | .go xyz 1540.42 1481.32 353.33'
 # /wsg pulls the lever; told it went off, it pulls again (one command waiting); told it is on,
 # it sends the character to the battlemaster (one command waiting).
 want '= lever'
@@ -57,14 +97,31 @@ want '= lever 1'
 want '= master 1'
 # The battlemaster's list opens: the queue is taken.
 want '= queued'
-# Seated inside, the match is started at once (one command waiting), which opens the gates, and
-# a later status event does not start it again.
-want '= nil 1'
-want '= again 1'
-# /spot reads the server's own line, and /back, /kit and /cd queue 1 + 5 + 2 commands:
-# clearing cooldowns takes one command for the server and one for what the client shows.
+# Seated inside, the match is started, which opens the gates, but not while the character is
+# still on the way there, nor in its first two seconds on the battleground: the server undoes a
+# start that comes before its own first tick with the character on the map.
+want '= nil on the way 0'
+want '= just arrived 0'
+want '= settled 1'
+# With no countdown from the server the start is sent again; a countdown line ends that.
+want '= no countdown 2'
+want '= countdown seen 2'
+# /wsg typed inside the battleground starts the match by hand.
+want '= by hand 3'
+# /spot reads the server's own line, and /back, /kit and /cd queue 1 + 4 + 1 commands.
 want '= -12.500000 34.250000 5.000000'
-want '= 8'
+want '= 6'
+# The server's commands act on what is selected: with something else selected, the character
+# selects itself first, and the command follows in a later frame.
+want '= aiming [<player>]'
+want '= aimed [<player>.cooldown clear]'
+# A selection that will not move holds a command for three tries, not for ever.
+want '= held []'
+want '= sent anyway [.gps]'
+# Rocket boots or the cloak worn and on cooldown have every cooldown cleared, once; other boots
+# are left alone.
+want '= not the kit []'
+want '= the kit [.cooldown clear]'
 if printf '%s\n' "$out" | grep -q 'ERROR\|RAISED\|SYNTAX'; then
     echo "CHECK: the addon raised"
     fail=1
