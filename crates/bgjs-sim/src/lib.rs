@@ -3,5 +3,6 @@
 
 pub mod app;
 pub mod camera;
+pub mod load;
 
 pub use app::run;

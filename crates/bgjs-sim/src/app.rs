@@ -7,6 +7,7 @@ use benilla_world::build_id::BuildId;
 use benilla_world::{bgwin, boot};
 
 use crate::camera::{self, ViewStart, WARSONG_MAP};
+use crate::load::{LoadInputs, LoadPlugin};
 
 /// Builds and runs the simulator; `build` is the launcher shim's compile-time git stamp.
 pub fn run(build: BuildId) -> AppExit {
@@ -25,7 +26,15 @@ pub fn run(build: BuildId) -> AppExit {
 
     let mut app = App::new();
     app.insert_resource(build);
-    app.insert_resource(ViewStart(view_start(map, demo)));
+    let start = view_start(map, demo);
+    app.insert_resource(ViewStart(start));
+    // The collision set is read for the same map and from the same folder the engine draws.
+    app.insert_resource(LoadInputs {
+        demo,
+        data: benilla_formats::wow_data(),
+        map: Some(map),
+        around: [start[0], start[1]],
+    });
 
     // `BGJS_CHECK[=seconds]`: run for a bounded time, name every ECS fault, exit non-zero on any.
     let check = check_seconds();
@@ -81,7 +90,7 @@ pub fn run(build: BuildId) -> AppExit {
     app.add_plugins(benilla_world::world_plugins::WorldPlugins);
     app.insert_resource(benilla_world::schedule::WorldLive(true));
 
-    app.add_plugins(camera::plugin);
+    app.add_plugins(camera::plugin).add_plugins(LoadPlugin);
     if shot {
         app.add_systems(Update, shoot_and_exit);
     }
