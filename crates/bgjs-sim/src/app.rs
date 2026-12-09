@@ -99,6 +99,7 @@ pub fn run(build: BuildId) -> AppExit {
         .add_plugins(LoadPlugin)
         .add_plugins(OverlayPlugin)
         .add_plugins(PickPlugin)
+        .add_plugins(crate::character::CharacterPlugin)
         .add_plugins(MarkersPlugin { map, demo })
         .add_plugins(HudPlugin { map, demo });
     if std::env::var_os("BGJS_KEYS").is_some() {

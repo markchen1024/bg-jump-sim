@@ -210,7 +210,7 @@ pub fn parse_points(spec: &str) -> Vec<[f32; 2]> {
 }
 
 #[derive(Resource)]
-struct PickIndexRes(PickIndex);
+pub(crate) struct PickIndexRes(pub(crate) PickIndex);
 
 pub struct PickPlugin;
 

@@ -1,7 +1,8 @@
 //! Every key the simulator answers to, in one place.
 //!
-//! The simulator's own functions sit on F1–F12, the brackets, PageUp, PageDown, M and B, clear
-//! of the keys a character will move with.
+//! The simulator's own functions sit on F1–F12, the brackets, PageUp, PageDown, M and B, and for
+//! the character on Enter, the number keys, minus, equals, T and R: clear of the keys a character
+//! moves with (W, A, S, D, Space, the mouse) and of Q and E, which are left unbound.
 
 use bevy::prelude::*;
 
@@ -87,7 +88,48 @@ pub const ALL: &[KeyLine] = &[
         "再存一次标记和书签",
         "save markers and bookmarks again",
     ),
-    line("F12", "重新读标记文件", "read the marker file again"),
+    line(
+        "F12",
+        "重新读标记文件和效果文件",
+        "read the marker file and the effects file again",
+    ),
+    line(
+        "Enter",
+        "在屏幕中心对着的地方放下角色；再按一次回到飞行",
+        "put a character where the screen's centre points; again to fly",
+    ),
+    line(
+        "[char] W S",
+        "角色：前进 / 后退",
+        "character: forward / back",
+    ),
+    line(
+        "[char] A D",
+        "角色：左转 / 右转；按住鼠标右键时是左右平移",
+        "character: turn; strafe while the right button is held",
+    ),
+    line("[char] Space", "角色：跳", "character: jump"),
+    line(
+        "[char] Mouse",
+        "角色：左键拖动转镜头，右键拖动转身，两键一起向前跑，滚轮调远近",
+        "character: left drag looks, right drag turns, both buttons run, wheel zooms",
+    ),
+    line(
+        "1 - 9",
+        "角色：效果（火箭靴、降落伞、形态等），数值在 bgjs/effects.toml 里改",
+        "character: effects (rocket boots, parachute, forms...), set in bgjs/effects.toml",
+    ),
+    line(
+        "- / =",
+        "角色：手动调跑速 -5% / +5%",
+        "character: run speed by hand, 5% down / up",
+    ),
+    line("T", "角色：存点", "character: save this spot"),
+    line(
+        "R",
+        "角色：回到存点（没存过就回到放下的地方）",
+        "character: back to the saved spot, or to where it was put",
+    ),
 ];
 
 /// The key that shows and hides the list of keys.
@@ -151,6 +193,45 @@ pub fn marker_action(key: KeyCode) -> Option<MarkerAction> {
     })
 }
 
+/// What a key asks of the character.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CharacterAction {
+    /// Put a character down, or go back to flying.
+    Toggle,
+    /// The effect on a number key, 1 to 9.
+    Effect(u8),
+    ManualDown,
+    ManualUp,
+    Save,
+    Return,
+}
+
+const DIGIT_KEYS: [KeyCode; 9] = [
+    KeyCode::Digit1,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
+    KeyCode::Digit5,
+    KeyCode::Digit6,
+    KeyCode::Digit7,
+    KeyCode::Digit8,
+    KeyCode::Digit9,
+];
+
+pub fn character_action(key: KeyCode) -> Option<CharacterAction> {
+    if let Some(n) = DIGIT_KEYS.iter().position(|k| *k == key) {
+        return Some(CharacterAction::Effect(n as u8 + 1));
+    }
+    Some(match key {
+        KeyCode::Enter => CharacterAction::Toggle,
+        KeyCode::Minus => CharacterAction::ManualDown,
+        KeyCode::Equal => CharacterAction::ManualUp,
+        KeyCode::KeyT => CharacterAction::Save,
+        KeyCode::KeyR => CharacterAction::Return,
+        _ => return None,
+    })
+}
+
 const F_KEYS: [KeyCode; 12] = [
     KeyCode::F1,
     KeyCode::F2,
@@ -166,14 +247,28 @@ const F_KEYS: [KeyCode; 12] = [
     KeyCode::F12,
 ];
 
-/// One of the simulator's own keys by name, case aside: `F1`–`F12`, `M`, `B`, `PageUp`,
-/// `PageDown`, `[`, `]`.
+/// A key the simulator answers to, by name, case aside: `F1`–`F12`, `M`, `B`, `PageUp`,
+/// `PageDown`, `[`, `]`, and the character's `Enter`, `1`–`9`, `-`, `=`, `T`, `R`, `W`, `A`, `S`,
+/// `D`, `Space`.
 fn key_named(name: &str) -> Option<KeyCode> {
     let name = name.to_ascii_lowercase();
     if let Some(n) = name.strip_prefix('f').and_then(|n| n.parse::<usize>().ok()) {
         return F_KEYS.get(n.checked_sub(1)?).copied();
     }
+    if let Ok(n) = name.parse::<usize>() {
+        return DIGIT_KEYS.get(n.checked_sub(1)?).copied();
+    }
     Some(match name.as_str() {
+        "enter" => KeyCode::Enter,
+        "space" => KeyCode::Space,
+        "-" => KeyCode::Minus,
+        "=" => KeyCode::Equal,
+        "t" => KeyCode::KeyT,
+        "r" => KeyCode::KeyR,
+        "w" => KeyCode::KeyW,
+        "a" => KeyCode::KeyA,
+        "s" => KeyCode::KeyS,
+        "d" => KeyCode::KeyD,
         "m" => KeyCode::KeyM,
         "b" => KeyCode::KeyB,
         "pageup" => KeyCode::PageUp,
@@ -186,23 +281,75 @@ fn key_named(name: &str) -> Option<KeyCode> {
 
 /// The keys a line like `M,B,F11` names; a name that is none of the simulator's is left out.
 pub fn parse_keys(spec: &str) -> Vec<KeyCode> {
+    parse_script(spec)
+        .into_iter()
+        .filter_map(|k| k.key)
+        .collect()
+}
+
+/// One entry of a scripted run of keys.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ScriptKey {
+    /// The key to press; none is a pause.
+    pub key: Option<KeyCode>,
+    /// How long it is held, in seconds; nothing is a tap.
+    pub hold: f32,
+    /// Whether the script waits for the release before its next entry.
+    pub wait: bool,
+}
+
+/// A scripted run of keys, entries apart by commas: `M` taps a key, `W*1.5` holds it a second
+/// and a half and waits, `W~1.5` holds it that long while the script goes on, and `wait*2` is
+/// two seconds of nothing. An entry that names no key, or no time where one is asked, is left out.
+pub fn parse_script(spec: &str) -> Vec<ScriptKey> {
     spec.split(',')
-        .filter_map(|name| key_named(name.trim()))
+        .filter_map(|entry| {
+            let entry = entry.trim();
+            let (name, time, wait) = match (entry.split_once('*'), entry.split_once('~')) {
+                (Some((name, time)), _) => (name, Some(time), true),
+                (None, Some((name, time))) => (name, Some(time), false),
+                (None, None) => (entry, None, true),
+            };
+            let hold = match time {
+                None => 0.0,
+                Some(time) => time
+                    .trim()
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|s| s.is_finite() && *s >= 0.0)?,
+            };
+            let name = name.trim();
+            if name.eq_ignore_ascii_case("wait") {
+                return time.is_some().then_some(ScriptKey {
+                    key: None,
+                    hold,
+                    wait: true,
+                });
+            }
+            Some(ScriptKey {
+                key: Some(key_named(name)?),
+                hold,
+                wait,
+            })
+        })
         .collect()
 }
 
 /// Where a run of scripted key presses has got to.
 #[derive(Default)]
 pub(crate) struct KeyScript {
-    keys: Option<Vec<KeyCode>>,
+    keys: Option<Vec<ScriptKey>>,
     next: usize,
-    ready_at: Option<f32>,
-    held: Option<KeyCode>,
+    /// When the next entry is due.
+    next_at: Option<f32>,
+    /// The keys held down, each with the time it is let go.
+    held: Vec<(KeyCode, f32)>,
 }
 
 /// `BGJS_KEYS=M,B,F11`: once the set is on screen, and after any `BGJS_PICK`, presses the named
-/// keys one after another, for a run with nobody at the keyboard. It runs after the frame's
-/// real input is read, so a press is seen by that frame's systems like any other.
+/// keys one after another ([`parse_script`]), for a run with nobody at the keyboard. It runs
+/// after the frame's real input is read, so a press is seen by that frame's systems like any
+/// other.
 pub(crate) fn scripted_keys(
     time: Res<Time>,
     state: Res<LoadState>,
@@ -213,29 +360,39 @@ pub(crate) fn scripted_keys(
     const START: f32 = 2.0;
     const APART: f32 = 0.3;
 
-    if let Some(key) = script.held.take() {
-        input.release(key);
-        return;
-    }
-    if *state != LoadState::Ready {
-        return;
-    }
     let now = time.elapsed_secs();
-    let since = *script.ready_at.get_or_insert(now);
+    // A key pressed in an earlier frame is let go when its time is up: a tap, the frame after.
+    let mut released = false;
+    script.held.retain(|(key, until)| {
+        let up = now >= *until;
+        if up {
+            input.release(*key);
+            released = true;
+        }
+        !up
+    });
+    if released || *state != LoadState::Ready {
+        return;
+    }
+    let due = *script.next_at.get_or_insert(now + START);
     let next = script.next;
-    let key = script
+    let entry = script
         .keys
-        .get_or_insert_with(|| parse_keys(&std::env::var("BGJS_KEYS").unwrap_or_default()))
+        .get_or_insert_with(|| parse_script(&std::env::var("BGJS_KEYS").unwrap_or_default()))
         .get(next)
         .copied();
-    if let Some(key) = key {
-        if now >= since + START + next as f32 * APART {
-            info!("bgjs: scripted key {key:?}");
-            input.press(key);
-            script.held = Some(key);
-            script.next += 1;
-        }
+    let Some(entry) = entry else { return };
+    if now < due {
+        return;
     }
+    if let Some(key) = entry.key {
+        info!("bgjs: scripted key {key:?} for {} s", entry.hold);
+        input.press(key);
+        script.held.push((key, now + entry.hold));
+    }
+    script.next += 1;
+    let after = if entry.wait { entry.hold } else { 0.0 };
+    script.next_at = Some(now + after + if entry.key.is_some() { APART } else { 0.0 });
 }
 
 /// Applies this frame's key presses to the overlay's style.
@@ -350,9 +507,90 @@ mod tests {
                 KeyCode::PageUp
             ]
         );
-        // What names no key of the simulator's own is left out.
-        assert_eq!(parse_keys("F13,W,,F0,F1"), [KeyCode::F1]);
+        // What names no key the simulator answers to is left out.
+        assert_eq!(parse_keys("F13,Q,,F0,F1"), [KeyCode::F1]);
         assert!(parse_keys("").is_empty());
+    }
+
+    #[test]
+    fn character_keys_name_what_they_do() {
+        for (key, action) in [
+            (KeyCode::Enter, CharacterAction::Toggle),
+            (KeyCode::Digit1, CharacterAction::Effect(1)),
+            (KeyCode::Digit5, CharacterAction::Effect(5)),
+            (KeyCode::Digit9, CharacterAction::Effect(9)),
+            (KeyCode::Minus, CharacterAction::ManualDown),
+            (KeyCode::Equal, CharacterAction::ManualUp),
+            (KeyCode::KeyT, CharacterAction::Save),
+            (KeyCode::KeyR, CharacterAction::Return),
+        ] {
+            assert_eq!(character_action(key), Some(action));
+            // No key does two things.
+            assert!(overlay_key(&OverlayStyle::default(), key).is_none());
+            assert!(marker_action(key).is_none());
+        }
+    }
+
+    #[test]
+    fn the_keys_a_character_moves_with_do_nothing_else() {
+        for key in [
+            KeyCode::KeyW,
+            KeyCode::KeyA,
+            KeyCode::KeyS,
+            KeyCode::KeyD,
+            KeyCode::Space,
+            KeyCode::KeyQ,
+            KeyCode::KeyE,
+        ] {
+            assert_eq!(character_action(key), None);
+            assert!(marker_action(key).is_none());
+            assert!(overlay_key(&OverlayStyle::default(), key).is_none());
+        }
+        assert_eq!(character_action(KeyCode::Digit0), None);
+    }
+
+    #[test]
+    fn a_script_taps_holds_and_waits() {
+        let tap = |key| ScriptKey {
+            key: Some(key),
+            hold: 0.0,
+            wait: true,
+        };
+        assert_eq!(
+            parse_script("Enter, W~2.5 ,space, wait*1, d*0.5, 3, -, =, t, R"),
+            [
+                tap(KeyCode::Enter),
+                // Held for two and a half seconds while the script goes on.
+                ScriptKey {
+                    key: Some(KeyCode::KeyW),
+                    hold: 2.5,
+                    wait: false
+                },
+                tap(KeyCode::Space),
+                // No key, a second of nothing.
+                ScriptKey {
+                    key: None,
+                    hold: 1.0,
+                    wait: true
+                },
+                // Held for half a second, and the script waits for it.
+                ScriptKey {
+                    key: Some(KeyCode::KeyD),
+                    hold: 0.5,
+                    wait: true
+                },
+                tap(KeyCode::Digit3),
+                tap(KeyCode::Minus),
+                tap(KeyCode::Equal),
+                tap(KeyCode::KeyT),
+                tap(KeyCode::KeyR),
+            ]
+        );
+        // A time that is no time, a wait with none, and a name that is no key are left out.
+        assert_eq!(
+            parse_script("W*x,W*-1,wait,Q~1,A*inf,S"),
+            [tap(KeyCode::KeyS)]
+        );
     }
 
     /// The built-in font that stands in when no Chinese one loads has only ASCII in it.

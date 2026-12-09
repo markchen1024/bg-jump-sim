@@ -2130,12 +2130,14 @@ name = "bgjs-sim"
 version = "0.3.1"
 dependencies = [
  "anyhow",
+ "avian3d",
  "benilla-assets",
  "benilla-buildstamp",
  "benilla-formats",
  "benilla-world",
  "bevy",
  "bgjs-collision",
+ "bgjs-move",
  "serde",
  "toml",
 ]

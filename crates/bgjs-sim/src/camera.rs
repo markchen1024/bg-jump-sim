@@ -64,14 +64,17 @@ pub struct ViewCam {
 }
 
 pub(crate) fn plugin(app: &mut App) {
-    app.add_systems(
-        Startup,
-        spawn_view_camera.after(benilla_assets::AssetSet::Open),
-    )
-    .add_systems(
-        Update,
-        fly.in_set(benilla_world::schedule::WorldStage::Input),
-    );
+    app.init_resource::<crate::character::Mode>()
+        .add_systems(
+            Startup,
+            spawn_view_camera.after(benilla_assets::AssetSet::Open),
+        )
+        .add_systems(
+            Update,
+            // The free camera flies only while no character is being played.
+            fly.in_set(benilla_world::schedule::WorldStage::Input)
+                .run_if(|mode: Res<crate::character::Mode>| *mode == crate::character::Mode::Fly),
+        );
 }
 
 /// The world camera, with the components benilla's viewer gives its own.

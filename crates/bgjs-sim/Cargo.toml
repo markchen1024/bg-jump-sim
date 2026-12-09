@@ -17,6 +17,9 @@ benilla-assets = { path = "../benilla-assets", default-features = false }
 benilla-formats = { path = "../benilla-formats", default-features = false }
 benilla-world = { path = "../benilla-world" }
 bgjs-collision = { path = "../bgjs-collision" }
+bgjs-move = { path = "../bgjs-move" }
+# The collider type the character's body and camera probe are made of; the version benilla-world uses.
+avian3d = "0.6"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 
