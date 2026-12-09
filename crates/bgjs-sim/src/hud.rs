@@ -221,6 +221,16 @@ fn stats_lines(cjk: bool, stats: &LoadStats, lines: &mut Vec<String>) {
         );
     }
     lines.push(trouble);
+    // Props with a hull whose drawn part could not be read: they are coloured as visible, and
+    // any of them may in truth be an air wall.
+    if !stats.drawn_unread.is_empty() {
+        let n = stats.drawn_unread.len();
+        lines.push(if cjk {
+            format!("不知道画不画的摆件 {n}（按看得见算）")
+        } else {
+            format!("props that may draw nothing {n} (shown as visible)")
+        });
+    }
 }
 
 /// Top left: where the load stands, what it brought, how the overlay is set, where the camera
@@ -736,6 +746,25 @@ mod tests {
         let clean = LoadStats::default();
         let s = status_text(&model(true, &LoadState::Ready, Some(&clean), &style));
         assert!(s.contains("缺失 0") && s.contains("读不出 0"), "{s}");
+    }
+
+    #[test]
+    fn props_that_may_be_air_walls_unknown_to_us_are_counted() {
+        let style = OverlayStyle::default();
+        let stats = LoadStats {
+            drawn_unread: vec!["a.m2: short".into(), "b.m2: short".into()],
+            ..Default::default()
+        };
+        let s = status_text(&model(true, &LoadState::Ready, Some(&stats), &style));
+        assert!(s.contains("不知道画不画的摆件 2（按看得见算）"), "{s}");
+        let e = status_text(&model(false, &LoadState::Ready, Some(&stats), &style));
+        assert!(
+            e.contains("props that may draw nothing 2 (shown as visible)") && e.is_ascii(),
+            "{e}"
+        );
+        let clean = LoadStats::default();
+        let s = status_text(&model(true, &LoadState::Ready, Some(&clean), &style));
+        assert!(!s.contains("画不画"), "{s}");
     }
 
     #[test]

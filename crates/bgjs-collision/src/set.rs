@@ -31,6 +31,9 @@ pub struct LoadStats {
     pub missing: Vec<String>,
     /// Files that were read and could not be parsed: `path: reason`.
     pub failed: Vec<String>,
+    /// Props whose hull was read and whose drawn part could not be: `path: reason`. Their
+    /// faces are in the set as visible ones, and may be air walls.
+    pub drawn_unread: Vec<String>,
 }
 
 /// Every face the mover would test on a map, in WoW world yards.

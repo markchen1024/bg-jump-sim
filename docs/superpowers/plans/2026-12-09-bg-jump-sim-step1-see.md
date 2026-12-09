@@ -283,7 +283,7 @@ pub fn group_faces(group_bytes: &[u8]) -> anyhow::Result<GroupFaces>;
 ```rust
 /// 摆放里写的 .mdx/.mdl 名字 → 存档里的 .m2 名字（小写）。
 pub fn m2_path(raw: &str) -> String;
-pub struct Hull { pub tris: Vec<Tri>, pub has_render_geometry: bool }
+pub struct Hull { pub tris: Vec<Tri>, pub drawn: Drawn }   // Drawn::{Yes, No, Unread(String)}（终审后由 has_render_geometry: bool 改成三态）
 /// 模型自己坐标系里的碰撞网格；没有网格时 Ok(None)。
 pub fn m2_hull(bytes: &[u8]) -> anyhow::Result<Option<Hull>>;
 ```
@@ -322,7 +322,7 @@ impl CollisionSet {
 - 建筑：世界变换是 `Transform { translation: wow_to_bevy(position), rotation: placement_rotation(rotation), scale: ONE }`。根文件用 `parse_wmo_root`；分组文件是 `<根去掉 .wmo>_<三位数>.wmo`（小写）；每个分组 `group_faces` → `place` → `Visible` 或 `Invisible`，`Verified`。
 - 建筑里的摆件：取第 0 组，`doodad_set != 0` 时再加那一组；`model` 为空的跳过；变换是 `wmo_world.mul_transform(wmo_doodad_local(position, orientation, scale))`。
 - 地图上的摆件：`Transform { translation: wow_to_bevy(position), rotation: placement_rotation(rotation), scale: splat(scale) }`。
-- 摆件的面：`m2_hull` 的三角面 → `place`；`has_render_geometry` 为真是 `Visible`，否则 `Invisible`；一律 `Inferred`。同一个模型只解析一次（按路径缓存）。
+- 摆件的面：`m2_hull` 的三角面 → `place`；`drawn` 是 `Drawn::No`（没有任何绘制部分）才是 `Invisible`，`Yes` 和 `Unread`（绘制部分读不出，记进 `LoadStats.drawn_unread`）是 `Visible`；一律 `Inferred`。同一个模型只解析一次（按路径缓存）。
 - 文件不在：路径进 `stats.missing`；解析失败：进 `stats.failed`；都继续往下做。
 
 - [ ] **Step 1: 写失败的测试**（`m2.rs`、`map.rs`、`set.rs` 里）

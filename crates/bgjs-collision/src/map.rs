@@ -12,7 +12,7 @@ use benilla_formats::{
 };
 
 use crate::face::{Confidence, FaceClass, Source, SourceKind};
-use crate::m2::{m2_hull, m2_path, Hull};
+use crate::m2::{m2_hull, m2_path, Drawn, Hull};
 use crate::set::{CollisionSet, LoadStats};
 use crate::terrain::{chunk_triangles, fence_triangles};
 use crate::wmo::group_faces;
@@ -306,15 +306,22 @@ impl Assembly {
                     None
                 })
             });
+            if let Some(Hull {
+                drawn: Drawn::Unread(why),
+                ..
+            }) = &hull
+            {
+                let entry = format!("{}: {why}", source.model);
+                self.set.stats.drawn_unread.push(entry);
+            }
             self.hulls.insert(source.model.clone(), hull);
         }
         let Some(Some(hull)) = self.hulls.get(&source.model) else {
             return false;
         };
-        let class = if hull.has_render_geometry {
-            FaceClass::Visible
-        } else {
-            FaceClass::Invisible
+        let class = match hull.drawn {
+            Drawn::No => FaceClass::Invisible,
+            Drawn::Yes | Drawn::Unread(_) => FaceClass::Visible,
         };
         let before = self.set.faces.len();
         self.set.push(
@@ -607,6 +614,53 @@ mod tests {
         assert_eq!(a.set.stats.missing, vec!["world\\wmo\\test\\hut.wmo"]);
         assert!(a.set.faces.is_empty());
         assert_eq!(a.set.stats.wmo_instances, 0);
+    }
+
+    #[test]
+    fn a_prop_is_an_air_wall_only_when_it_is_known_to_draw_nothing() {
+        use crate::face::Confidence;
+        use crate::m2::testkit;
+        let mut a = Assembly::new("Test");
+        let mut shelf = Shelf::default();
+        for (name, bytes) in [
+            ("props\\unseen.m2", testkit::hull_only()),
+            ("props\\crate.m2", testkit::hull_and_a_drawn_triangle()),
+            ("props\\odd.m2", testkit::hull_and_an_unreadable_skin()),
+        ] {
+            shelf.0.insert(name.into(), bytes);
+        }
+        let prop = |unique_id, model: &str| Doodad {
+            model: model.into(),
+            position: [0.0; 3],
+            rotation: [0.0; 3],
+            scale: 1.0,
+            unique_id,
+        };
+        a.add_map_doodad(&mut shelf, &prop(1, "Props\\Unseen.mdx"), (0, 0));
+        a.add_map_doodad(&mut shelf, &prop(2, "Props\\Crate.mdx"), (0, 0));
+        a.add_map_doodad(&mut shelf, &prop(3, "Props\\Odd.mdx"), (0, 0));
+        a.add_map_doodad(&mut shelf, &prop(4, "Props\\Odd.mdx"), (0, 0));
+        let classes: Vec<FaceClass> = a.set.faces.iter().map(|f| f.class).collect();
+        assert_eq!(
+            classes,
+            [
+                FaceClass::Invisible,
+                FaceClass::Visible,
+                FaceClass::Visible,
+                FaceClass::Visible
+            ]
+        );
+        assert!(a
+            .set
+            .faces
+            .iter()
+            .all(|f| f.confidence == Confidence::Inferred));
+        // The model whose drawn part could not be read is named, once however often it is
+        // placed, and is no failure to load: its hull is in the set.
+        assert_eq!(a.set.stats.drawn_unread.len(), 1);
+        assert!(a.set.stats.drawn_unread[0].starts_with("props\\odd.m2: "));
+        assert!(a.set.stats.failed.is_empty() && a.set.stats.missing.is_empty());
+        assert_eq!(a.set.stats.map_doodads, 4);
     }
 
     #[test]
