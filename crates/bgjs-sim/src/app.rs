@@ -7,7 +7,9 @@ use benilla_world::build_id::BuildId;
 use benilla_world::{bgwin, boot};
 
 use crate::camera::{self, ViewStart, WARSONG_MAP};
+use crate::keys;
 use crate::load::{LoadInputs, LoadPlugin};
+use crate::markers::MarkersPlugin;
 use crate::overlay::OverlayPlugin;
 use crate::pick::PickPlugin;
 
@@ -95,7 +97,14 @@ pub fn run(build: BuildId) -> AppExit {
     app.add_plugins(camera::plugin)
         .add_plugins(LoadPlugin)
         .add_plugins(OverlayPlugin)
-        .add_plugins(PickPlugin);
+        .add_plugins(PickPlugin)
+        .add_plugins(MarkersPlugin { map, demo });
+    if std::env::var_os("BGJS_KEYS").is_some() {
+        app.add_systems(
+            PreUpdate,
+            keys::scripted_keys.after(bevy::input::InputSystems),
+        );
+    }
     if shot {
         app.add_systems(Update, shoot_and_exit);
     }

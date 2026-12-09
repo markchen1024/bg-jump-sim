@@ -20,6 +20,9 @@ const WARSONG_MIDFIELD: [f32; 3] = [1227.0, 1457.0, 330.0];
 /// The look-at height when a position names no `z`, as in benilla's viewer.
 const OPEN_Z: f32 = 100.0;
 
+/// How far up or down the camera may look, in radians: just short of straight.
+pub const PITCH_LIMIT: f32 = 1.54;
+
 /// How far above and behind the start point the camera opens, in yards.
 const OPEN_OFFSET: f32 = 60.0;
 
@@ -127,7 +130,7 @@ fn fly(
     if looking {
         const LOOK: f32 = 0.003;
         cam.yaw -= motion.delta.x * LOOK;
-        cam.pitch = (cam.pitch - motion.delta.y * LOOK).clamp(-1.54, 1.54);
+        cam.pitch = (cam.pitch - motion.delta.y * LOOK).clamp(-PITCH_LIMIT, PITCH_LIMIT);
     }
     xf.rotation = Quat::from_euler(EulerRot::YXZ, cam.yaw, cam.pitch, 0.0);
 

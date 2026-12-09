@@ -5,6 +5,7 @@ pub mod app;
 pub mod camera;
 pub mod keys;
 pub mod load;
+pub mod markers;
 pub mod overlay;
 pub mod pick;
 pub mod style;

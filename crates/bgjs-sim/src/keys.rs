@@ -5,6 +5,7 @@
 
 use bevy::prelude::*;
 
+use crate::load::LoadState;
 use crate::style::{ColorMode, Opacity, OverlayStyle, SLOPE_LIMIT_RANGE};
 
 /// One line of the key help.
@@ -61,6 +62,15 @@ pub const ALL: &[KeyLine] = &[
         "能站立的坡度上限 −1° / +1°",
         "walkable slope limit −1° / +1°",
     ),
+    line("M", "在选中的点上做标记", "mark the selected point"),
+    line("B", "把当前镜头存成书签", "keep the camera as a bookmark"),
+    line(
+        "PageDown / PageUp",
+        "下一个 / 上一个镜头书签",
+        "next / previous bookmark",
+    ),
+    line("F11", "保存标记和书签", "save markers and bookmarks"),
+    line("F12", "重新读标记文件", "read the marker file again"),
 ];
 
 /// The style after `key`, or `None` when the key is not the overlay's or changes nothing.
@@ -96,6 +106,116 @@ pub fn overlay_key(style: &OverlayStyle, key: KeyCode) -> Option<OverlayStyle> {
         _ => return None,
     }
     (s != *style).then_some(s)
+}
+
+/// What a key asks of the markers and bookmarks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MarkerAction {
+    AddMarker,
+    AddBookmark,
+    NextBookmark,
+    PreviousBookmark,
+    Save,
+    Reload,
+}
+
+pub fn marker_action(key: KeyCode) -> Option<MarkerAction> {
+    Some(match key {
+        KeyCode::KeyM => MarkerAction::AddMarker,
+        KeyCode::KeyB => MarkerAction::AddBookmark,
+        KeyCode::PageDown => MarkerAction::NextBookmark,
+        KeyCode::PageUp => MarkerAction::PreviousBookmark,
+        KeyCode::F11 => MarkerAction::Save,
+        KeyCode::F12 => MarkerAction::Reload,
+        _ => return None,
+    })
+}
+
+const F_KEYS: [KeyCode; 12] = [
+    KeyCode::F1,
+    KeyCode::F2,
+    KeyCode::F3,
+    KeyCode::F4,
+    KeyCode::F5,
+    KeyCode::F6,
+    KeyCode::F7,
+    KeyCode::F8,
+    KeyCode::F9,
+    KeyCode::F10,
+    KeyCode::F11,
+    KeyCode::F12,
+];
+
+/// One of the simulator's own keys by name, case aside: `F1`–`F12`, `M`, `B`, `PageUp`,
+/// `PageDown`, `[`, `]`.
+fn key_named(name: &str) -> Option<KeyCode> {
+    let name = name.to_ascii_lowercase();
+    if let Some(n) = name.strip_prefix('f').and_then(|n| n.parse::<usize>().ok()) {
+        return F_KEYS.get(n.checked_sub(1)?).copied();
+    }
+    Some(match name.as_str() {
+        "m" => KeyCode::KeyM,
+        "b" => KeyCode::KeyB,
+        "pageup" => KeyCode::PageUp,
+        "pagedown" => KeyCode::PageDown,
+        "[" => KeyCode::BracketLeft,
+        "]" => KeyCode::BracketRight,
+        _ => return None,
+    })
+}
+
+/// The keys a line like `M,B,F11` names; a name that is none of the simulator's is left out.
+pub fn parse_keys(spec: &str) -> Vec<KeyCode> {
+    spec.split(',')
+        .filter_map(|name| key_named(name.trim()))
+        .collect()
+}
+
+/// Where a run of scripted key presses has got to.
+#[derive(Default)]
+pub(crate) struct KeyScript {
+    keys: Option<Vec<KeyCode>>,
+    next: usize,
+    ready_at: Option<f32>,
+    held: Option<KeyCode>,
+}
+
+/// `BGJS_KEYS=M,B,F11`: once the set is on screen, and after any `BGJS_PICK`, presses the named
+/// keys one after another, for a run with nobody at the keyboard. It runs after the frame's
+/// real input is read, so a press is seen by that frame's systems like any other.
+pub(crate) fn scripted_keys(
+    time: Res<Time>,
+    state: Res<LoadState>,
+    mut input: ResMut<ButtonInput<KeyCode>>,
+    mut script: Local<KeyScript>,
+) {
+    /// Seconds after the set is ready before the first key, and between keys.
+    const START: f32 = 2.0;
+    const APART: f32 = 0.3;
+
+    if let Some(key) = script.held.take() {
+        input.release(key);
+        return;
+    }
+    if *state != LoadState::Ready {
+        return;
+    }
+    let now = time.elapsed_secs();
+    let since = *script.ready_at.get_or_insert(now);
+    let next = script.next;
+    let key = script
+        .keys
+        .get_or_insert_with(|| parse_keys(&std::env::var("BGJS_KEYS").unwrap_or_default()))
+        .get(next)
+        .copied();
+    if let Some(key) = key {
+        if now >= since + START + next as f32 * APART {
+            info!("bgjs: scripted key {key:?}");
+            input.press(key);
+            script.held = Some(key);
+            script.next += 1;
+        }
+    }
 }
 
 /// Applies this frame's key presses to the overlay's style.
@@ -174,6 +294,45 @@ mod tests {
         for key in [KeyCode::KeyW, KeyCode::Space, KeyCode::F1, KeyCode::KeyM] {
             assert!(overlay_key(&d, key).is_none());
         }
+    }
+
+    #[test]
+    fn marker_keys_name_what_they_do() {
+        for (key, action) in [
+            (KeyCode::KeyM, MarkerAction::AddMarker),
+            (KeyCode::KeyB, MarkerAction::AddBookmark),
+            (KeyCode::PageDown, MarkerAction::NextBookmark),
+            (KeyCode::PageUp, MarkerAction::PreviousBookmark),
+            (KeyCode::F11, MarkerAction::Save),
+            (KeyCode::F12, MarkerAction::Reload),
+        ] {
+            assert_eq!(marker_action(key), Some(action));
+            // No key does two things.
+            assert!(overlay_key(&OverlayStyle::default(), key).is_none());
+        }
+        for key in [KeyCode::F2, KeyCode::KeyW, KeyCode::KeyC, KeyCode::Space] {
+            assert_eq!(marker_action(key), None);
+        }
+    }
+
+    #[test]
+    fn a_line_of_key_names_is_read_as_keys() {
+        assert_eq!(
+            parse_keys("M, f11,PageDown,[ ,] , b,F2,pageup"),
+            [
+                KeyCode::KeyM,
+                KeyCode::F11,
+                KeyCode::PageDown,
+                KeyCode::BracketLeft,
+                KeyCode::BracketRight,
+                KeyCode::KeyB,
+                KeyCode::F2,
+                KeyCode::PageUp
+            ]
+        );
+        // What names no key of the simulator's own is left out.
+        assert_eq!(parse_keys("F13,W,,F0,F1"), [KeyCode::F1]);
+        assert!(parse_keys("").is_empty());
     }
 
     #[test]
