@@ -2104,6 +2104,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "bgjs-collision"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "benilla-assets",
+ "benilla-formats",
+ "benilla-wmo",
+ "bevy",
+]
+
+[[package]]
+name = "bgjs-sim"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "benilla-assets",
+ "benilla-buildstamp",
+ "benilla-formats",
+ "benilla-world",
+ "bevy",
+ "bgjs-collision",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "bindgen"
 version = "0.72.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

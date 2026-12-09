@@ -20,9 +20,20 @@ benilla commit `913e527` (2026-12-08), fetched shallow from `upstream`.
 
 ```powershell
 $env:WOW_DATA = "<path to the 1.12.1 client>\Data"
-$env:WOW_MAP = "489"                      # Warsong Gulch
-cargo run -p benilla-worldview            # benilla's own viewer, unmodified
+cargo run -p bgjs-sim                     # the simulator; opens Warsong Gulch (map 489)
 ```
+
+| Variable | Meaning |
+|---|---|
+| `WOW_DATA` | the 1.12.1 client's `Data` folder (read-only) |
+| `WOW_MAP` | another `Map.dbc` id than 489 |
+| `BGJS_AT=x,y[,z]` | where the camera opens, in WoW world yards |
+| `BGJS_DEMO=1` | a small built-in scene that needs no game data |
+| `BGJS_CHECK=<seconds>` | run that long, print `BGJS_CHECK ok`, exit |
+| `BGJS_SHOT=<png>` | write one frame (at `BGJS_SHOT_AT` seconds, default 8) and exit |
+
+benilla's own viewer, unmodified, for comparison:
+`$env:WOW_MAP = "489"; cargo run -p benilla-worldview`.
 
 Build output goes to `D:\bg-jump-sim-build\target` (`.cargo/config.toml`).
 

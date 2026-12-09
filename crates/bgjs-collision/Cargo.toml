@@ -1,0 +1,17 @@
+[package]
+name = "bgjs-collision"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "bg-jump-sim: the faces the 1.12.1 client collides with, gathered by its own rules from a map's files"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# Only for the math and `Transform`: placements go through benilla's own transform functions.
+bevy.workspace = true
+benilla-assets = { path = "../benilla-assets", default-features = false }
+benilla-formats = { path = "../benilla-formats", default-features = false }
+benilla-wmo = { path = "../benilla-wmo" }

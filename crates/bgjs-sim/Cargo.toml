@@ -1,0 +1,31 @@
+[package]
+name = "bgjs-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "bg-jump-sim: benilla's world viewer with the client's collision faces drawn over it"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bevy.workspace = true
+benilla-assets = { path = "../benilla-assets", default-features = false }
+benilla-formats = { path = "../benilla-formats", default-features = false }
+benilla-world = { path = "../benilla-world" }
+bgjs-collision = { path = "../bgjs-collision" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+
+[build-dependencies]
+benilla-buildstamp = { path = "../benilla-buildstamp" }
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "bgjs"
+path = "src/main.rs"
+# As benilla's own launchers: test-building the bin would relink it on every commit.
+test = false
