@@ -13,7 +13,7 @@ use benilla_formats::{
 
 use crate::face::{Confidence, FaceClass, Source, SourceKind};
 use crate::m2::{m2_hull, m2_path, Drawn, Hull};
-use crate::set::{CollisionSet, LoadStats};
+use crate::set::{CollisionSet, LoadStats, Part};
 use crate::terrain::{chunk_triangles, fence_triangles};
 use crate::wmo::group_faces;
 
@@ -65,6 +65,40 @@ pub(crate) fn resolve_scope(n_tiles: usize, scope: Scope) -> anyhow::Result<Scop
         }),
         around @ Scope::Around { .. } => Ok(around),
     }
+}
+
+/// A terrain tile's place on the 64 × 64 grid.
+type Tile = (u32, u32);
+
+/// The tiles a load takes out of a map's `all`, and the part of the map they are when they are
+/// not all of it. `near` gives the map's tiles within so many tiles of a point.
+pub(crate) fn choose_tiles(
+    map_dir: &str,
+    all: Vec<Tile>,
+    near: impl FnOnce([f32; 2], u32) -> Vec<Tile>,
+    scope: Scope,
+) -> anyhow::Result<(Vec<Tile>, Option<Part>)> {
+    let Scope::Around {
+        wow_xy,
+        radius_tiles,
+    } = resolve_scope(all.len(), scope)?
+    else {
+        return Ok((all, None));
+    };
+    let tiles = near(wow_xy, radius_tiles);
+    if tiles.is_empty() {
+        bail!(
+            "map {map_dir} has no terrain within {radius_tiles} tiles of ({}, {})",
+            wow_xy[0],
+            wow_xy[1]
+        );
+    }
+    let part = (tiles.len() < all.len()).then(|| Part {
+        around: wow_xy,
+        tiles: tiles.clone(),
+        map_tiles: all.len() as u32,
+    });
+    Ok((tiles, part))
 }
 
 /// Records a file that was not there (`Ok(false)`) or could not be used (`Err`), once each.
@@ -349,25 +383,11 @@ impl CollisionSet {
                  is not supported"
             );
         }
-        let tiles = match resolve_scope(all.len(), scope)? {
-            Scope::Around {
-                wow_xy,
-                radius_tiles,
-            } => {
-                let near = index.existing_in_radius(wow_xy[0], wow_xy[1], radius_tiles);
-                if near.is_empty() {
-                    bail!(
-                        "map {map_dir} has no terrain within {radius_tiles} tiles of ({}, {})",
-                        wow_xy[0],
-                        wow_xy[1]
-                    );
-                }
-                near
-            }
-            _ => all,
-        };
+        let near = |xy: [f32; 2], radius: u32| index.existing_in_radius(xy[0], xy[1], radius);
+        let (tiles, part) = choose_tiles(map_dir, all, near, scope)?;
 
         let mut assembly = Assembly::new(map_dir);
+        assembly.set.part = part;
         for (tx, ty) in tiles {
             let tile = match load_tile_mesh(chain, map_dir, tx, ty) {
                 Ok(tile) => tile,
@@ -536,6 +556,51 @@ mod tests {
             resolve_scope(64, Scope::WholeMap).unwrap(),
             Scope::WholeMap
         ));
+    }
+
+    #[test]
+    fn a_map_too_big_to_take_whole_is_taken_in_part_and_the_part_is_kept() {
+        let all: Vec<(u32, u32)> = (0..10).flat_map(|x| (0..10).map(move |y| (x, y))).collect();
+        let nine: Vec<(u32, u32)> = all[..9].to_vec();
+        let auto = Scope::Auto {
+            wow_xy: [5.0, 6.0],
+            radius_tiles: 1,
+        };
+        let near = |xy: [f32; 2], radius: u32| {
+            assert_eq!((xy, radius), ([5.0, 6.0], 1));
+            vec![(3, 3), (3, 4), (4, 4)]
+        };
+        let (tiles, part) = choose_tiles("Big", all.clone(), near, auto).unwrap();
+        assert_eq!(tiles, [(3, 3), (3, 4), (4, 4)]);
+        assert_eq!(
+            part,
+            Some(Part {
+                around: [5.0, 6.0],
+                tiles: vec![(3, 3), (3, 4), (4, 4)],
+                map_tiles: 100,
+            })
+        );
+
+        // A map that fits is taken whole, and is no part.
+        let never = |_: [f32; 2], _: u32| -> Vec<(u32, u32)> { panic!("not asked") };
+        assert_eq!(
+            choose_tiles("Small", nine.clone(), never, auto).unwrap(),
+            (nine.clone(), None)
+        );
+        // Asking for the neighbourhood of a point and getting every tile is the whole map too.
+        let around = Scope::Around {
+            wow_xy: [5.0, 6.0],
+            radius_tiles: 9,
+        };
+        let every = nine.clone();
+        assert_eq!(
+            choose_tiles("Small", nine.clone(), move |_, _| every, around).unwrap(),
+            (nine, None)
+        );
+        // Nothing near the point is an error that names the point.
+        let nothing = |_: [f32; 2], _: u32| Vec::new();
+        let why = choose_tiles("Big", all, nothing, auto).unwrap_err();
+        assert!(why.to_string().contains("(5, 6)"), "{why}");
     }
 
     #[test]

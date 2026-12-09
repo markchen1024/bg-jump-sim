@@ -27,7 +27,7 @@ cargo run -p bgjs-sim                     # the simulator; opens Warsong Gulch (
 |---|---|
 | `WOW_DATA` | the 1.12.1 client's `Data` folder (read-only) |
 | `WOW_MAP` | another `Map.dbc` id than 489 |
-| `BGJS_AT=x,y[,z]` | where the camera opens, in WoW world yards |
+| `BGJS_AT=x,y[,z]` | where the camera opens, in WoW world yards. A map of more than 64 terrain tiles is loaded only for the 3 × 3 tiles around this point, and the screen says so |
 | `BGJS_DEMO=1` | a small built-in scene that needs no game data |
 | `BGJS_STYLE=<spec>` | the overlay's style at startup, e.g. `mode=slope,opacity=solid,hide=ground` |
 | `BGJS_PICK=x,y[;x,y…]` | click the first window position and shift-click the rest, once loaded |

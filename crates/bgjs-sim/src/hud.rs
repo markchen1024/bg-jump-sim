@@ -8,8 +8,8 @@ use bevy::render::view::Msaa;
 
 use benilla_assets::coords::bevy_to_wow;
 use bgjs_collision::{
-    normal, slope_degrees, walkable, CollisionSet, Confidence, Face, FaceClass, LoadStats, Source,
-    SourceKind, WALKABLE_COS,
+    normal, slope_degrees, walkable, CollisionSet, Confidence, Face, FaceClass, LoadStats, Part,
+    Source, SourceKind, WALKABLE_COS,
 };
 
 use crate::camera::ViewCam;
@@ -29,6 +29,8 @@ pub struct HudModel<'a> {
     pub map: u32,
     pub load: &'a LoadState,
     pub stats: Option<&'a LoadStats>,
+    /// The part of the map that was loaded, when it is not all of it.
+    pub part: Option<&'a Part>,
     pub style: &'a OverlayStyle,
     /// WoW world yards.
     pub camera_wow: [f32; 3],
@@ -233,6 +235,36 @@ fn stats_lines(cjk: bool, stats: &LoadStats, lines: &mut Vec<String>) {
     }
 }
 
+/// A map too big to load whole: says how much of it there is, and when the camera has flown
+/// off it, that what it looks at was never loaded and how to load it.
+fn part_lines(cjk: bool, part: &Part, camera_wow: [f32; 3], lines: &mut Vec<String>) {
+    let (n, of) = (part.tiles.len(), part.map_tiles);
+    let [ax, ay] = part.around.map(|c| shown(c, 0));
+    lines.push(if cjk {
+        format!(
+            "只载入了地图的一部分：{n} / {of} 个地图块，以 ({ax:.0}, {ay:.0}) 为中心；别处没有碰撞面"
+        )
+    } else {
+        format!(
+            "Only part of the map is loaded: {n} / {of} tiles, around ({ax:.0}, {ay:.0}); \
+             there are no collision faces elsewhere"
+        )
+    });
+    if !part.holds([camera_wow[0], camera_wow[1]]) {
+        let [x, y] = [camera_wow[0], camera_wow[1]].map(|c| shown(c, 0));
+        lines.push(if cjk {
+            format!(
+                "镜头在载入的范围之外：这里的碰撞面没有载入。要看这里，用 BGJS_AT={x:.0},{y:.0} 重新启动"
+            )
+        } else {
+            format!(
+                "The camera is outside the loaded part: nothing here was loaded. To see this \
+                 place, start again with BGJS_AT={x:.0},{y:.0}"
+            )
+        });
+    }
+}
+
 /// Top left: where the load stands, what it brought, how the overlay is set, where the camera
 /// is, and how the markers stand.
 pub fn status_text(m: &HudModel) -> String {
@@ -271,6 +303,9 @@ pub fn status_text(m: &HudModel) -> String {
             } else {
                 format!("Map {}: collision faces loaded", m.map)
             });
+            if let Some(part) = m.part {
+                part_lines(cjk, part, m.camera_wow, &mut lines);
+            }
             if let Some(stats) = m.stats {
                 stats_lines(cjk, stats, &mut lines);
             }
@@ -633,6 +668,7 @@ fn update_hud(
         map: scene.map,
         load: &state,
         stats: set.map(|s| &s.stats),
+        part: set.and_then(|s| s.part.as_ref()),
         style: &style,
         camera_wow: cam
             .single()
@@ -672,7 +708,7 @@ fn update_hud(
 
 #[cfg(test)]
 mod tests {
-    use bgjs_collision::{normal, slope_degrees, CollisionSet, Confidence, LoadStats};
+    use bgjs_collision::{normal, slope_degrees, CollisionSet, Confidence, LoadStats, Part};
 
     use super::*;
     use crate::keys;
@@ -696,6 +732,7 @@ mod tests {
             camera_wow: [1227.0, 1457.26, 390.0],
             marks: 0,
             bookmarks: 0,
+            part: None,
             unsaved: false,
             markers_message: None,
             help_shown: true,
@@ -765,6 +802,45 @@ mod tests {
         let clean = LoadStats::default();
         let s = status_text(&model(true, &LoadState::Ready, Some(&clean), &style));
         assert!(!s.contains("画不画"), "{s}");
+    }
+
+    #[test]
+    fn a_map_loaded_in_part_says_so_and_warns_outside_the_part() {
+        let style = OverlayStyle::default();
+        let stats = LoadStats::default();
+        let part = Part {
+            around: [1227.0, 1457.0],
+            tiles: vec![benilla_formats::world_to_tile(1227.0, 1457.26)],
+            map_tiles: 612,
+        };
+        for cjk in [true, false] {
+            let whole = model(cjk, &LoadState::Ready, Some(&stats), &style);
+            let inside = HudModel {
+                part: Some(&part),
+                ..model(cjk, &LoadState::Ready, Some(&stats), &style)
+            };
+            let outside = HudModel {
+                camera_wow: [-0.2, 3000.4, 50.0],
+                ..model(cjk, &LoadState::Ready, Some(&stats), &style)
+            };
+            let outside = HudModel {
+                part: Some(&part),
+                ..outside
+            };
+            let (said, warned) = if cjk {
+                ("只载入了地图的一部分", "范围之外")
+            } else {
+                ("Only part of the map is loaded", "outside the loaded part")
+            };
+            let s = status_text(&inside);
+            assert!(s.contains(said) && s.contains("1 / 612"), "{s}");
+            assert!(s.contains("(1227, 1457)") && !s.contains(warned), "{s}");
+            let s = status_text(&outside);
+            assert!(s.contains(warned) && s.contains("BGJS_AT=0,3000"), "{s}");
+            assert!(cjk || s.is_ascii(), "{s}");
+            let s = status_text(&whole);
+            assert!(!s.contains(said) && !s.contains(warned), "{s}");
+        }
     }
 
     #[test]

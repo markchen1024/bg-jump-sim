@@ -36,6 +36,26 @@ pub struct LoadStats {
     pub drawn_unread: Vec<String>,
 }
 
+/// The part of a map a set holds, when the map was too big to take whole.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    /// The point the load was centred on, in WoW world yards.
+    pub around: [f32; 2],
+    /// The terrain tiles taken.
+    pub tiles: Vec<(u32, u32)>,
+    /// How many terrain tiles the map has.
+    pub map_tiles: u32,
+}
+
+impl Part {
+    /// Whether a point in WoW world yards lies on a tile that was taken. Elsewhere the set has
+    /// no faces, whatever the map has there.
+    pub fn holds(&self, wow_xy: [f32; 2]) -> bool {
+        self.tiles
+            .contains(&benilla_formats::world_to_tile(wow_xy[0], wow_xy[1]))
+    }
+}
+
 /// Every face the mover would test on a map, in WoW world yards.
 #[derive(Clone, Debug, Default)]
 pub struct CollisionSet {
@@ -44,6 +64,8 @@ pub struct CollisionSet {
     pub faces: Vec<Face>,
     pub sources: Vec<Source>,
     pub stats: LoadStats,
+    /// `None` when the set holds the whole map.
+    pub part: Option<Part>,
 }
 
 impl CollisionSet {
@@ -259,6 +281,23 @@ fn level_chunk(nw: [f32; 2], z: f32) -> Vec<[f32; 3]> {
 mod tests {
     use super::*;
     use crate::face::{normal, Confidence, FaceClass, Source, SourceKind};
+
+    #[test]
+    fn a_part_of_a_map_knows_what_lies_outside_it() {
+        let here = benilla_formats::world_to_tile(1227.0, 1457.0);
+        let part = Part {
+            around: [1227.0, 1457.0],
+            tiles: vec![here],
+            map_tiles: 612,
+        };
+        assert!(part.holds([1227.0, 1457.0]));
+        // 100 yards on is the same tile; the far side of the world is not.
+        assert!(part.holds([1300.0, 1500.0]));
+        assert!(!part.holds([0.0, 0.0]));
+        assert!(!part.holds([-9000.0, 300.0]));
+        // A whole map, and the demo scene, have no part to be outside of.
+        assert_eq!(CollisionSet::demo().part, None);
+    }
 
     fn a_source() -> Source {
         Source {
