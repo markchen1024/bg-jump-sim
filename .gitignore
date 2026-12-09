@@ -42,3 +42,7 @@ __pycache__/
 # The vanilla addon corpus the UI engine's real-addon tests read (third-party content): a symlink
 # beside `WoW`, or `BENILLA_ADDON_CORPUS`.
 /wow-addons-vanilla
+
+# bg-jump-sim: markers, bookmarks and the effects file the simulator keeps beside the project.
+# Markers hold points of a real map; none of it is for the repository.
+/bgjs/

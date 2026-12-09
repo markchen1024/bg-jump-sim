@@ -109,6 +109,7 @@ that came from benilla is listed here, so a later merge from upstream knows what
 |---|---|---|
 | `rust-toolchain.toml` | channel names the MSVC host | this machine's rustup default host is GNU |
 | `.cargo/config.toml` | `[build] target-dir` on `D:` | build output must stay out of OneDrive |
+| `.gitignore` | `/bgjs/` ignored | markers hold points of a real map, and the effects file is each person's own |
 
 ## Code lifted from benilla
 
