@@ -1,0 +1,18 @@
+[package]
+name = "bgjs-move"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "bg-jump-sim: how a character moves, benilla's own player mover lifted out and run against the collision set"
+
+[lints]
+workspace = true
+
+[features]
+# The windowless world this crate's tests build, for the tests of other crates.
+testkit = []
+
+[dependencies]
+avian3d = "0.6"
+bevy.workspace = true
+benilla-world = { path = "../benilla-world" }

@@ -1,0 +1,65 @@
+//! A body on foot: what the mover keeps of it between steps, what it is asked to do in a step,
+//! and what the step came to.
+
+use bevy::prelude::*;
+
+/// The mover's state. Two bodies that compare equal move alike from then on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Body {
+    /// The feet, in Bevy's axes.
+    pub pos: Vec3,
+    /// The vertical speed at the end of the last step, up positive.
+    pub vel_y: f32,
+    /// The horizontal velocity: the keys' on the ground, the take-off's in the air.
+    pub horiz_vel: Vec3,
+    /// The vertical speed this flight began with: the jump's, or 0 for a step off an edge.
+    pub launch_vz: f32,
+    /// Slow fall: the body sinks no faster than [`crate::consts::FEATHER_TERMINAL_VELOCITY`].
+    pub slow_fall: bool,
+    /// In the air after the last step, the step that took off included.
+    pub airborne: bool,
+    /// The flight's direction is set and the keys no longer steer it.
+    pub(crate) arc_dirs_set: bool,
+    /// At rest pinched between steep faces, which counts as landed.
+    pub(crate) wedged: bool,
+    pub(crate) wedge_still: u8,
+    /// Held up by a steep face it is climbing over or stepping down from.
+    pub(crate) steep_support: bool,
+    /// Where the last step left the body standing: a body still there with nothing asked of it
+    /// is not moved, collided or dropped.
+    pub(crate) rest: Option<Vec3>,
+}
+
+impl Body {
+    /// A body standing still with its feet at `pos`.
+    pub fn at(pos: Vec3) -> Self {
+        Self {
+            pos,
+            ..Self::default()
+        }
+    }
+}
+
+/// What one step asks of the body.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Intent {
+    /// The way to move, horizontal; zero for no movement. Its length does not matter.
+    pub dir: Vec3,
+    /// How fast, in yards a second.
+    pub speed: f32,
+    /// Jump, if the body stands.
+    pub jump: bool,
+    /// The speed of the one push a jump from standing may be given in the air.
+    pub nudge_speed: f32,
+}
+
+/// What one step came to.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Outcome {
+    /// Held up by the world and not rising.
+    pub grounded: bool,
+    /// A jump took off in this step.
+    pub jumped: bool,
+    /// The push in the air was given in this step.
+    pub air_nudged: bool,
+}

@@ -14,7 +14,7 @@ supplies, read-only, and nothing from that folder is ever committed.
 
 ## Based on
 
-benilla commit `913e527` (2026-12-08), fetched shallow from `upstream`.
+benilla commit `913e527` (2026-12-08), with its whole history, from `upstream`.
 
 ## Running
 
@@ -80,3 +80,13 @@ that came from benilla is listed here, so a later merge from upstream knows what
 |---|---|---|
 | `rust-toolchain.toml` | channel names the MSVC host | this machine's rustup default host is GNU |
 | `.cargo/config.toml` | `[build] target-dir` on `D:` | build output must stay out of OneDrive |
+
+## Code lifted from benilla
+
+Copies that live in our own crates, so benilla's files stay as they are. Each names its source
+in its header; compare against that file when the base moves.
+
+| Ours | From (at `913e527`) | What changed |
+|---|---|---|
+| `crates/bgjs-move/src/mover.rs` | `crates/benilla-app/src/player/mover.rs` | the body is our `Body`; the hold after a teleport, roots, knockbacks, hover, water walking, transports and traces are cut; the caller's airborne record is folded in; the terrain-streaming gate (`edge.rs`) is not taken |
+| `crates/bgjs-move/src/consts.rs` | `crates/benilla-app/src/player/state.rs` | the mover's constants alone, plus the stock run, backpedal, walk and turn speeds |

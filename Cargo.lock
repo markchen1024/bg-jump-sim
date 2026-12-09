@@ -2115,6 +2115,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bgjs-move"
+version = "0.3.1"
+dependencies = [
+ "avian3d",
+ "benilla-world",
+ "bevy",
+]
+
+[[package]]
 name = "bgjs-sim"
 version = "0.3.1"
 dependencies = [
