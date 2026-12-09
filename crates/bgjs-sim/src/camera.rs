@@ -15,7 +15,7 @@ use benilla_world::view;
 pub const WARSONG_MAP: u32 = 489;
 
 /// Midfield of Warsong Gulch in WoW world yards, between the two bases.
-const WARSONG_MIDFIELD: [f32; 3] = [1227.0, 1457.0, 330.0];
+pub(crate) const WARSONG_MIDFIELD: [f32; 3] = [1227.0, 1457.0, 330.0];
 
 /// The look-at height when a position names no `z`, as in benilla's viewer.
 const OPEN_Z: f32 = 100.0;

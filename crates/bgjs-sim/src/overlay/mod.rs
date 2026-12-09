@@ -25,13 +25,20 @@ pub struct OverlayPart;
 #[derive(Component)]
 pub struct OverlayCamera;
 
-/// How far the overlay is pulled toward the camera in depth, so a face lying on the surface it
-/// came from does not flicker against it. Each class adds one more, in [`FaceClass`] order:
-/// Bevy draws see-through meshes back to front by their bounds' centre plus this number, and the
-/// overlay's parts carry no bounds, so where two classes overlap they blend ground first and
-/// fence last on every tile and from every side. An air wall is never tinted by the ground
-/// behind it.
-pub const OVERLAY_DEPTH_BIAS: f32 = 4.0;
+/// How far the overlay is pulled toward the camera in depth, in steps of the depth buffer, so a
+/// face lying on the surface it came from is drawn in front of it. The ground asks for next to
+/// nothing: its overlay goes through the same arithmetic as the ground. A building asks for
+/// thousands of steps. benilla pulls each of a building's batches forward by its place in the
+/// file, works its depth out relative to the camera where Bevy does not, and places its corners
+/// on the graphics card where the overlay's are placed here. The test below sizes the number for
+/// a camera a yard off a wall. The pull is a share of the distance, a fifth of a yard at a
+/// hundred yards, so from far off a face just behind a surface shows through it.
+///
+/// Each class adds one more, in [`FaceClass`] order: Bevy draws see-through meshes back to front
+/// by their bounds' centre plus this number, and the overlay's parts carry no bounds, so where
+/// two classes overlap they blend ground first and fence last on every tile and from every side.
+/// An air wall is never tinted by the ground behind it.
+pub const OVERLAY_DEPTH_BIAS: f32 = 16384.0;
 
 /// The render layer of the faces-only view; the world is on layer 0.
 const FACES_ONLY_LAYER: usize = 1;
@@ -193,6 +200,8 @@ fn follow_world_camera(
 mod tests {
     use super::*;
 
+    use bevy::math::{Mat3, Mat4};
+
     #[test]
     fn the_world_is_left_out_only_for_solid_faces_that_are_on() {
         let solid = OverlayStyle {
@@ -203,6 +212,85 @@ mod tests {
         assert!(!faces_only(&OverlayStyle::default()));
         // With the overlay off there is nothing to show but the world.
         assert!(!faces_only(&OverlayStyle { on: false, ..solid }));
+    }
+
+    /// One step of the depth buffer at a depth, which is what one unit of a material's
+    /// `depth_bias` moves a face by.
+    fn depth_step(depth: f32) -> f32 {
+        f32::from_bits(depth.to_bits() + 1) - depth
+    }
+
+    /// How deep Bevy draws a point of a plain mesh, as the overlay's are: `clip_from_world × p`.
+    fn depth_of_the_overlay(clip_from_world: &Mat4, p: Vec3) -> f32 {
+        let c = *clip_from_world * p.extend(1.0);
+        c.z / c.w
+    }
+
+    /// How deep benilla draws the same point of a building (`wow_model.wgsl`, `static_gx.wgsl`):
+    /// taken relative to the camera first, then pulled forward by one step for each batch before
+    /// its own in the file.
+    fn depth_of_a_building(
+        view_from_world: &Mat4,
+        clip_from_view: &Mat4,
+        p: Vec3,
+        cam: Vec3,
+        batch: f32,
+    ) -> f32 {
+        let c = *clip_from_view * (Mat3::from_mat4(*view_from_world) * (p - cam)).extend(1.0);
+        c.z * (1.0 + batch * f32::EPSILON) / c.w
+    }
+
+    #[test]
+    fn a_face_lying_on_a_building_is_drawn_in_front_of_it() {
+        // The camera is this far off the plane of a wall, and the wall is the last of this many
+        // batches. The overlay's corners are worked out here and the building's on the graphics
+        // card, so they may sit this many steps of a coordinate apart on each axis: the figure
+        // benilla measured for its own marks on the ground (`Rung::DECAL_RASTER`).
+        const CLOSEST: f32 = 1.0;
+        const MOST_BATCHES: f32 = 256.0;
+        const CORNER_STEPS_APART: f32 = 3.0;
+
+        // A wall in Warsong Gulch that faces +X, in Bevy's axes.
+        let on_wall = benilla_assets::coords::wow_to_bevy(crate::camera::WARSONG_MIDFIELD);
+        let cam = on_wall + Vec3::X * CLOSEST;
+        let lens = Mat4::perspective_infinite_reverse_rh(
+            benilla_world::view::world_fovy(16.0 / 9.0),
+            16.0 / 9.0,
+            benilla_world::view::NEARCLIP_DEFAULT,
+        );
+        // Seen from the plane's own side the wall's depth differs by its offset over the
+        // camera's distance from the plane, whichever way the camera looks along it.
+        let apart = CORNER_STEPS_APART * depth_step(on_wall.x.abs()) / CLOSEST;
+
+        let mut worst = f32::MIN;
+        // Points of the wall from under the camera out to four hundred yards, the camera
+        // turned to each in turn and to one side of it.
+        for ring in 0..60 {
+            let reach = 0.37 * 1.125_f32.powi(ring);
+            for spoke in 0..16 {
+                let turn = spoke as f32 * std::f32::consts::FRAC_PI_8 + ring as f32 * 0.11;
+                let p = on_wall + Vec3::new(0.0, turn.sin(), turn.cos()) * reach;
+                for aside in [0.0, 0.31, -0.27] {
+                    let target = p + Vec3::new(0.0, turn.cos(), -turn.sin()) * reach * aside;
+                    let view_from_world = Mat4::look_at_rh(cam, target, Vec3::Y);
+                    let clip_from_world = lens * view_from_world;
+                    let overlay = depth_of_the_overlay(&clip_from_world, p);
+                    let building =
+                        depth_of_a_building(&view_from_world, &lens, p, cam, MOST_BATCHES)
+                            * (1.0 + apart);
+                    worst = worst.max((building - overlay) / depth_step(overlay));
+                }
+            }
+        }
+        assert!(
+            worst <= OVERLAY_DEPTH_BIAS,
+            "a building's own face is drawn up to {worst:.0} steps in front of the overlay's, \
+             which is pulled forward by only {OVERLAY_DEPTH_BIAS}"
+        );
+        // The pull is a share of the distance. Past a fifth of a yard at a hundred yards, a face
+        // well behind a wall would show through it from across the map.
+        let pull_at_100_yards = 100.0 * (OVERLAY_DEPTH_BIAS + 3.0) * f32::EPSILON;
+        assert!(pull_at_100_yards <= 0.2, "{pull_at_100_yards} yd at 100 yd");
     }
 
     #[test]
