@@ -9,6 +9,7 @@ use benilla_world::{bgwin, boot};
 use crate::camera::{self, ViewStart, WARSONG_MAP};
 use crate::load::{LoadInputs, LoadPlugin};
 use crate::overlay::OverlayPlugin;
+use crate::pick::PickPlugin;
 
 /// Builds and runs the simulator; `build` is the launcher shim's compile-time git stamp.
 pub fn run(build: BuildId) -> AppExit {
@@ -93,7 +94,8 @@ pub fn run(build: BuildId) -> AppExit {
 
     app.add_plugins(camera::plugin)
         .add_plugins(LoadPlugin)
-        .add_plugins(OverlayPlugin);
+        .add_plugins(OverlayPlugin)
+        .add_plugins(PickPlugin);
     if shot {
         app.add_systems(Update, shoot_and_exit);
     }

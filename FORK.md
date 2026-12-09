@@ -29,6 +29,8 @@ cargo run -p bgjs-sim                     # the simulator; opens Warsong Gulch (
 | `WOW_MAP` | another `Map.dbc` id than 489 |
 | `BGJS_AT=x,y[,z]` | where the camera opens, in WoW world yards |
 | `BGJS_DEMO=1` | a small built-in scene that needs no game data |
+| `BGJS_STYLE=<spec>` | the overlay's style at startup, e.g. `mode=slope,opacity=solid,hide=ground` |
+| `BGJS_PICK=x,y[;x,y…]` | click the first window position and shift-click the rest, once loaded |
 | `BGJS_CHECK=<seconds>` | run that long, print `BGJS_CHECK ok`, exit |
 | `BGJS_SHOT=<png>` | write one frame (at `BGJS_SHOT_AT` seconds, default 8) and exit |
 

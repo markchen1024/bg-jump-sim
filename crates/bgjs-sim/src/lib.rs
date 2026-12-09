@@ -6,6 +6,7 @@ pub mod camera;
 pub mod keys;
 pub mod load;
 pub mod overlay;
+pub mod pick;
 pub mod style;
 
 pub use app::run;
