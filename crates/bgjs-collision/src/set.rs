@@ -1,0 +1,350 @@
+//! A map's collision faces with where each came from, and a small scene that needs no game data.
+
+use crate::face::{Confidence, Face, FaceClass, Source, SourceKind, Tri};
+use crate::terrain::{chunk_triangles, fence_triangles};
+
+/// What a load found, and what it could not read.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct LoadStats {
+    pub tiles: u32,
+    pub chunks: u32,
+    pub impassable_chunks: u32,
+    /// Buildings placed, each once however many tiles name it.
+    pub wmo_instances: u32,
+    /// Building group files read.
+    pub wmo_groups: u32,
+    /// Props placed on the map that have a hull.
+    pub map_doodads: u32,
+    /// Props inside buildings that have a hull.
+    pub wmo_doodads: u32,
+    /// Faces by [`FaceClass`] discriminant.
+    pub faces_by_class: [u32; 4],
+    /// Building faces left out for the DETAIL flag.
+    pub wmo_detail_skipped: u32,
+    /// Building faces the collision tree never reaches: benilla collides with them, the client
+    /// does not.
+    pub wmo_unreachable: u32,
+    pub malformed_bsp: u32,
+    /// Faces dropped for a coordinate that is not a finite number.
+    pub non_finite_dropped: u32,
+    /// Files the archives do not hold.
+    pub missing: Vec<String>,
+    /// Files that were read and could not be parsed: `path: reason`.
+    pub failed: Vec<String>,
+}
+
+/// Every face the mover would test on a map, in WoW world yards.
+#[derive(Clone, Debug, Default)]
+pub struct CollisionSet {
+    /// The map's folder name under `World\Maps`.
+    pub map_dir: String,
+    pub faces: Vec<Face>,
+    pub sources: Vec<Source>,
+    pub stats: LoadStats,
+}
+
+impl CollisionSet {
+    pub fn new(map_dir: &str) -> Self {
+        Self {
+            map_dir: map_dir.to_string(),
+            ..Self::default()
+        }
+    }
+
+    /// Adds one source's faces, `(number within the source, corners, class)` each. A source that
+    /// brings no face is not kept, and a face with a coordinate that is not finite is dropped.
+    pub fn push(
+        &mut self,
+        source: Source,
+        confidence: Confidence,
+        faces: impl IntoIterator<Item = (u32, Tri, FaceClass)>,
+    ) {
+        let id = self.sources.len() as u32;
+        let before = self.faces.len();
+        for (index, v, class) in faces {
+            if !v.iter().flatten().all(|c| c.is_finite()) {
+                self.stats.non_finite_dropped += 1;
+                continue;
+            }
+            self.stats.faces_by_class[class as usize] += 1;
+            self.faces.push(Face {
+                v,
+                class,
+                confidence,
+                source: id,
+                index,
+            });
+        }
+        if self.faces.len() > before {
+            self.sources.push(source);
+        }
+    }
+
+    /// A small scene around the origin that needs no game data: level ground, a 30° and a 60°
+    /// slope, a wall, an air wall, a fenced chunk to the north, and two props whose rule is
+    /// inferred, one drawn and one not.
+    pub fn demo() -> CollisionSet {
+        let mut set = CollisionSet::new("demo");
+        let tile = (32, 32);
+        let source = |kind, model: &str, unique_id, part| Source {
+            kind,
+            model: model.to_string(),
+            unique_id,
+            tile,
+            part,
+        };
+        let numbered = |tris: Vec<Tri>, class| {
+            tris.into_iter()
+                .enumerate()
+                .map(move |(i, t)| (i as u32, t, class))
+        };
+
+        // Level ground, 40 yards square in 5-yard cells.
+        let mut ground = Vec::new();
+        for r in 0..8 {
+            for c in 0..8 {
+                let (x0, y0) = (-20.0 + r as f32 * 5.0, -20.0 + c as f32 * 5.0);
+                ground.extend(level_quad([x0, y0], [x0 + 5.0, y0 + 5.0], 0.0));
+            }
+        }
+        set.push(
+            source(SourceKind::Terrain, "", 0, 0),
+            Confidence::Verified,
+            numbered(ground, FaceClass::Ground),
+        );
+
+        // Two slopes rising to the north: one a character stands on, one it slides off.
+        set.push(
+            source(SourceKind::WmoGroup, "demo\\ramps.wmo", 1, 0),
+            Confidence::Verified,
+            numbered(
+                ramp([2.0, -16.0], [10.0, -10.0], 30.0).to_vec(),
+                FaceClass::Visible,
+            ),
+        );
+        set.push(
+            source(SourceKind::WmoGroup, "demo\\ramps.wmo", 1, 1),
+            Confidence::Verified,
+            numbered(
+                ramp([2.0, -8.0], [6.0, -2.0], 60.0).to_vec(),
+                FaceClass::Visible,
+            ),
+        );
+
+        // A wall one sees, facing south, and an air wall along the west side, in one group.
+        let wall = quad(
+            [12.0, 14.0, 0.0],
+            [12.0, 2.0, 0.0],
+            [12.0, 2.0, 6.0],
+            [12.0, 14.0, 6.0],
+        );
+        let air = quad(
+            [-14.0, 16.0, 0.0],
+            [10.0, 16.0, 0.0],
+            [10.0, 16.0, 10.0],
+            [-14.0, 16.0, 10.0],
+        );
+        set.push(
+            source(SourceKind::WmoGroup, "demo\\wall.wmo", 2, 0),
+            Confidence::Verified,
+            numbered(wall.to_vec(), FaceClass::Visible)
+                .chain(numbered(air.to_vec(), FaceClass::Invisible).map(|(i, t, c)| (i + 2, t, c))),
+        );
+
+        // A chunk flagged impassable, north of the rest: its ground, and the fence around it.
+        let chunk = level_chunk([60.0, 100.0 / 6.0], 0.0);
+        set.push(
+            source(SourceKind::Terrain, "", 0, 1),
+            Confidence::Verified,
+            chunk_triangles(&chunk, 0)
+                .into_iter()
+                .map(|(i, t)| (i, t, FaceClass::Ground)),
+        );
+        set.push(
+            source(SourceKind::Fence, "", 0, 1),
+            Confidence::Verified,
+            numbered(fence_triangles(&chunk), FaceClass::Fence),
+        );
+
+        // Two props: a crate one sees, and a blocker with nothing drawn.
+        set.push(
+            source(SourceKind::MapDoodad, "demo\\crate.m2", 3, 0),
+            Confidence::Inferred,
+            numbered(
+                box_tris([-8.0, -12.0, 0.0], [-5.0, -9.0, 3.0]),
+                FaceClass::Visible,
+            ),
+        );
+        set.push(
+            source(SourceKind::MapDoodad, "demo\\blocker.m2", 4, 0),
+            Confidence::Inferred,
+            numbered(
+                box_tris([-8.0, 4.0, 0.0], [-6.0, 6.0, 5.0]),
+                FaceClass::Invisible,
+            ),
+        );
+
+        set.stats.chunks = 2;
+        set.stats.impassable_chunks = 1;
+        set.stats.wmo_instances = 2;
+        set.stats.wmo_groups = 3;
+        set.stats.map_doodads = 2;
+        set
+    }
+}
+
+/// Two triangles over the corners `a b c d`, facing the side from which they run anticlockwise.
+fn quad(a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]) -> [Tri; 2] {
+    [[a, b, c], [a, c, d]]
+}
+
+/// A level rectangle at height `z`, facing up.
+fn level_quad(lo: [f32; 2], hi: [f32; 2], z: f32) -> [Tri; 2] {
+    quad(
+        [lo[0], lo[1], z],
+        [hi[0], lo[1], z],
+        [hi[0], hi[1], z],
+        [lo[0], hi[1], z],
+    )
+}
+
+/// A rectangle rising to the north from the ground at `lo[0]`, at `degrees` from level.
+fn ramp(lo: [f32; 2], hi: [f32; 2], degrees: f32) -> [Tri; 2] {
+    let top = (hi[0] - lo[0]) * degrees.to_radians().tan();
+    quad(
+        [lo[0], lo[1], 0.0],
+        [hi[0], lo[1], top],
+        [hi[0], hi[1], top],
+        [lo[0], hi[1], 0.0],
+    )
+}
+
+/// A box's twelve triangles, facing out.
+fn box_tris(lo: [f32; 3], hi: [f32; 3]) -> Vec<Tri> {
+    let ([x0, y0, z0], [x1, y1, z1]) = (lo, hi);
+    [
+        quad([x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]),
+        quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]),
+        quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]),
+        quad([x1, y1, z0], [x0, y1, z0], [x0, y1, z1], [x1, y1, z1]),
+        quad([x0, y1, z0], [x0, y0, z0], [x0, y0, z1], [x0, y1, z1]),
+        quad([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]),
+    ]
+    .concat()
+}
+
+/// A level terrain chunk in the file's layout, its north-west corner at `nw`.
+fn level_chunk(nw: [f32; 2], z: f32) -> Vec<[f32; 3]> {
+    let step = 100.0 / 3.0 / 8.0;
+    let mut p = vec![[0.0; 3]; 145];
+    for r in 0..9 {
+        for c in 0..9 {
+            p[r * 17 + c] = [nw[0] - r as f32 * step, nw[1] - c as f32 * step, z];
+            if r < 8 && c < 8 {
+                p[r * 17 + 9 + c] = [
+                    nw[0] - (r as f32 + 0.5) * step,
+                    nw[1] - (c as f32 + 0.5) * step,
+                    z,
+                ];
+            }
+        }
+    }
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::face::{normal, Confidence, FaceClass, Source, SourceKind};
+
+    fn a_source() -> Source {
+        Source {
+            kind: SourceKind::Terrain,
+            model: String::new(),
+            unique_id: 0,
+            tile: (0, 0),
+            part: 0,
+        }
+    }
+
+    const UP: crate::face::Tri = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+
+    #[test]
+    fn the_demo_scene_has_every_class_and_both_confidences() {
+        let d = CollisionSet::demo();
+        for c in 0..4 {
+            assert!(d.stats.faces_by_class[c] > 0, "class {c}");
+        }
+        assert_eq!(
+            d.stats.faces_by_class.iter().sum::<u32>() as usize,
+            d.faces.len()
+        );
+        assert!(d.faces.iter().any(|f| f.confidence == Confidence::Inferred));
+        assert!(d
+            .faces
+            .iter()
+            .all(|f| (f.source as usize) < d.sources.len()));
+        let cos30 = 30f32.to_radians().cos();
+        let cos60 = 60f32.to_radians().cos();
+        // A slope one can stand on, and one too steep.
+        assert!(d
+            .faces
+            .iter()
+            .any(|f| (normal(&f.v)[2] - cos30).abs() < 1e-3));
+        assert!(d
+            .faces
+            .iter()
+            .any(|f| (normal(&f.v)[2] - cos60).abs() < 1e-3));
+    }
+
+    #[test]
+    fn the_demo_ground_faces_up() {
+        let d = CollisionSet::demo();
+        assert!(d
+            .faces
+            .iter()
+            .filter(|f| f.class == FaceClass::Ground)
+            .all(|f| normal(&f.v)[2] > 0.999));
+    }
+
+    #[test]
+    fn pushing_faces_counts_them_by_class_under_one_source() {
+        let mut s = CollisionSet::new("Test");
+        s.push(
+            a_source(),
+            Confidence::Verified,
+            [(7, UP, FaceClass::Visible), (9, UP, FaceClass::Invisible)],
+        );
+        assert_eq!(s.sources.len(), 1);
+        assert_eq!(s.stats.faces_by_class, [0, 1, 1, 0]);
+        assert_eq!(
+            s.faces
+                .iter()
+                .map(|f| (f.index, f.source))
+                .collect::<Vec<_>>(),
+            vec![(7, 0), (9, 0)]
+        );
+    }
+
+    #[test]
+    fn a_source_with_no_faces_is_not_kept() {
+        let mut s = CollisionSet::new("Test");
+        s.push(a_source(), Confidence::Verified, []);
+        assert!(s.sources.is_empty() && s.faces.is_empty());
+    }
+
+    #[test]
+    fn a_face_with_a_coordinate_that_is_no_number_is_dropped_and_counted() {
+        let mut bad = UP;
+        bad[1][2] = f32::NAN;
+        let mut s = CollisionSet::new("Test");
+        s.push(
+            a_source(),
+            Confidence::Verified,
+            [(0, bad, FaceClass::Ground), (1, UP, FaceClass::Ground)],
+        );
+        assert_eq!(s.faces.len(), 1);
+        assert_eq!(s.stats.non_finite_dropped, 1);
+        assert_eq!(s.stats.faces_by_class[0], 1);
+    }
+}
