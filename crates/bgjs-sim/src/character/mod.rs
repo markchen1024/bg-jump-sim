@@ -544,14 +544,15 @@ fn spawn_stand_in(
         .spawn((
             StandIn,
             Mesh3d(body),
-            MeshMaterial3d(materials.add(skin(0.35, 0.85, 1.0, 0.55))),
+            // Orange: no class of face is drawn in it.
+            MeshMaterial3d(materials.add(skin(1.0, 0.45, 0.1, 0.7))),
             layers.clone(),
             Transform::default(),
             Visibility::Hidden,
         ))
         .with_child((
             Mesh3d(nose),
-            MeshMaterial3d(materials.add(skin(1.0, 0.9, 0.2, 0.9))),
+            MeshMaterial3d(materials.add(skin(1.0, 1.0, 1.0, 0.95))),
             layers,
             Transform::from_xyz(0.0, CAPSULE_HEIGHT * 0.2, -(CAPSULE_RADIUS + 0.2)),
         ));

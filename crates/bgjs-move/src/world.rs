@@ -130,6 +130,101 @@ mod tests {
         })
     }
 
+    /// Puts a body at `from` (WoW yards), lets it settle, runs it north at `speed`, jumps once
+    /// it is as far north as `jump_at`, and says where it is (WoW) a tenth of a second after it
+    /// first stands again.
+    fn run_north_and_jump(app: &mut App, from: [f32; 3], speed: f32, jump_at: f32) -> [f32; 3] {
+        testkit::run(app, move |world| {
+            let shape = body_shape();
+            let tick = Duration::from_secs_f32(1.0 / 60.0);
+            let mut body = Body::at(wow_to_bevy(from));
+            for _ in 0..30 {
+                step(&mut body, world, &shape, &Intent::default(), tick);
+            }
+            let mut run = Intent {
+                dir: wow_to_bevy([1.0, 0.0, 0.0]),
+                speed,
+                jump: false,
+                nudge_speed: WALK_SPEED,
+            };
+            let mut jumped = false;
+            let mut after_landing = 6;
+            for _ in 0..600 {
+                run.jump = !jumped && bevy_to_wow(body.pos)[0] >= jump_at;
+                let outcome = step(&mut body, world, &shape, &run, tick);
+                jumped |= outcome.jumped;
+                if jumped && outcome.grounded && !outcome.jumped {
+                    after_landing -= 1;
+                    if after_landing == 0 {
+                        break;
+                    }
+                }
+            }
+            assert!(jumped, "never got as far north as {jump_at}");
+            bevy_to_wow(body.pos)
+        })
+    }
+
+    #[test]
+    fn the_practice_crates_are_walked_onto_jumped_onto_or_out_of_reach() {
+        let mut app = demo_world();
+        // The crates stand at x -8..-5: 0.9 yd tall over y -27..-24, 1.5 over y -32..-29, 1.9
+        // over y -37..-34, 2.4 over y -42..-39.
+        let low = walk(&mut app, [-11.0, -25.5, 0.05], [1.0, 0.0, 0.0], 40);
+        assert!(
+            (low[2] - 0.9).abs() < 0.06,
+            "walked onto the low one: {low:?}"
+        );
+
+        let middle = walk(&mut app, [-11.0, -30.5, 0.05], [1.0, 0.0, 0.0], 60);
+        assert!(middle[0] < -8.0 && middle[2] < 0.06, "no step: {middle:?}");
+        let middle = run_north_and_jump(&mut app, [-14.0, -30.5, 0.05], RUN_SPEED, -10.8);
+        assert!((middle[2] - 1.5).abs() < 0.06, "jumped onto: {middle:?}");
+
+        // Out of reach however the jump is timed: early, or so that it peaks against the side.
+        for jump_at in [-11.6, -10.8, -9.8] {
+            let tall = run_north_and_jump(&mut app, [-14.0, -40.5, 0.05], RUN_SPEED, jump_at);
+            assert!(
+                tall[0] < -8.0 && tall[2] < 0.06,
+                "jumping at {jump_at}: {tall:?}"
+            );
+        }
+    }
+
+    /// What this kernel does today, which nobody has yet checked against the game: a jump that
+    /// peaks against the side of a ledge 1.9 yd tall, a quarter of a yard above the 1.64 the
+    /// feet rise, ends on top of it. The body's rounded foot finds the edge within reach at the
+    /// peak, and stands, and steps up. A jump that peaks before the ledge does not.
+    #[test]
+    fn a_jump_peaking_against_a_ledge_a_little_too_tall_still_mounts_it_uncalibrated() {
+        let mut app = demo_world();
+        let peaking = run_north_and_jump(&mut app, [-14.0, -35.5, 0.05], RUN_SPEED, -10.8);
+        assert!((peaking[2] - 1.9).abs() < 0.06, "at the side: {peaking:?}");
+        let early = run_north_and_jump(&mut app, [-14.0, -35.5, 0.05], RUN_SPEED, -11.6);
+        assert!(early[0] < -8.0 && early[2] < 0.06, "early: {early:?}");
+    }
+
+    #[test]
+    fn the_practice_gap_is_crossed_with_rocket_boots_and_not_without() {
+        let mut app = demo_world();
+        // Two decks two yards up, x -13..-3 and 3..13 over y -56..-48.
+        let short = run_north_and_jump(&mut app, [-11.0, -52.0, 2.05], RUN_SPEED, -4.0);
+        assert!(short[2] < 0.06 && short[0] < 3.0, "into the gap: {short:?}");
+        let over = run_north_and_jump(&mut app, [-11.0, -52.0, 2.05], RUN_SPEED * 1.7, -4.0);
+        assert!(
+            (over[2] - 2.0).abs() < 0.06 && over[0] > 3.0,
+            "across: {over:?}"
+        );
+    }
+
+    #[test]
+    fn the_practice_tower_holds_a_body_twenty_yards_up() {
+        let mut app = demo_world();
+        // The tower stands over x 6..14, y -40..-32.
+        let end = walk(&mut app, [10.0, -36.0, 20.5], [0.0; 3], 0);
+        assert!((end[2] - 20.0).abs() < 0.06, "came to rest at {}", end[2]);
+    }
+
     #[test]
     fn the_demo_ground_holds_a_body() {
         let mut app = demo_world();

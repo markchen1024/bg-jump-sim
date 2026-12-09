@@ -1,4 +1,5 @@
-//! The words on screen: what is loaded, what is selected, and which keys do what.
+//! The words on screen: what is loaded, what is selected, which keys do what, and how the
+//! character is doing.
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{CameraOutputMode, ClearColorConfig, MsaaWriteback};
@@ -13,6 +14,9 @@ use bgjs_collision::{
 };
 
 use crate::camera::ViewCam;
+use crate::character::effects::{Effects, Note};
+use crate::character::practice::JumpStats;
+use crate::character::{Character, Colliders, Mode};
 use crate::keys;
 use crate::load::{CollisionWorld, LoadState};
 use crate::markers::Markers;
@@ -342,6 +346,179 @@ pub fn status_text(m: &HudModel) -> String {
     lines.join("\n")
 }
 
+/// Everything the character's text is made from.
+pub struct CharacterModel<'a> {
+    pub cjk: bool,
+    /// A character is out; otherwise the free camera flies.
+    pub playing: bool,
+    pub colliders: Colliders,
+    pub effects: &'a Effects,
+    /// The level speed now, in yards a second.
+    pub moving: f32,
+    pub airborne: bool,
+    /// The feet, in WoW world yards.
+    pub pos_wow: [f32; 3],
+    pub last_jump: Option<&'a JumpStats>,
+    /// A spot is saved to come back to.
+    pub saved: bool,
+    /// What the last key did.
+    pub message: Option<&'a str>,
+    /// What the effects file had wrong with it.
+    pub file_notes: &'a [Note],
+}
+
+/// A percent with its sign, and no decimals it does not need.
+fn signed_percent(p: f32) -> String {
+    if p.fract().abs() < 0.05 {
+        format!("{p:+.0}%")
+    } else {
+        format!("{p:+.1}%")
+    }
+}
+
+/// One effect: its key, its name, what it does, and when it is on how long it has left.
+fn effect_line(cjk: bool, effects: &Effects, i: usize) -> String {
+    let e = &effects.list[i];
+    let mut line = format!("{} {}", e.key, e.label(cjk));
+    if e.speed_percent != 0.0 {
+        line += &format!(" {}", signed_percent(e.speed_percent));
+    }
+    if e.slow_fall {
+        line += t(cjk, " 缓落", " slow fall");
+    }
+    if effects.is_on(i) {
+        line += &match (effects.remaining(i), cjk) {
+            (Some(left), true) => format!(" · 开着，剩 {left:.1} 秒"),
+            (Some(left), false) => format!(" - on, {left:.1} s left"),
+            (None, true) => " · 开着".to_string(),
+            (None, false) => " - on".to_string(),
+        };
+    }
+    line
+}
+
+/// The character's part of the screen. While one is out: that its rules are not yet checked
+/// against today's game, first of all; then its speed and what that is made of, the effects,
+/// what it is doing, where it is, what its last jump came to, and whether a spot is saved.
+/// While the camera flies: how to put a character down.
+pub fn character_lines(m: &CharacterModel) -> Vec<String> {
+    let cjk = m.cjk;
+    let mut lines: Vec<String> = Vec::new();
+    if !m.playing {
+        match m.colliders {
+            Colliders::None => {}
+            Colliders::Building => lines.push(
+                t(
+                    cjk,
+                    "正在准备角色用的碰撞体…好了才能按 Enter 放下角色",
+                    "Making the character's colliders... Enter puts one down once they are ready",
+                )
+                .to_string(),
+            ),
+            Colliders::Ready => lines.push(
+                t(
+                    cjk,
+                    "Enter：在屏幕中心对着的地方放下角色",
+                    "Enter: put a character where the screen's centre points",
+                )
+                .to_string(),
+            ),
+        }
+    } else {
+        let s = sep(cjk);
+        lines.push(
+            t(
+                cjk,
+                "角色模式 · 未校准：规则来自 1.12.1，还没和现在的游戏对过",
+                "Character mode - UNCALIBRATED: the rules are 1.12.1's, not yet checked against \
+                 today's game",
+            )
+            .to_string(),
+        );
+
+        let scale = m.effects.run_scale();
+        let base = bgjs_move::consts::RUN_SPEED;
+        let mut made_of = if cjk {
+            format!("{base:.2} × {:.0}%", scale * 100.0)
+        } else {
+            format!("{base:.2} x {:.0}%", scale * 100.0)
+        };
+        if m.effects.manual_percent != 0.0 {
+            made_of += &format!(
+                "{}{}",
+                t(cjk, "，其中手动 ", ", by hand "),
+                signed_percent(m.effects.manual_percent)
+            );
+        }
+        lines.push(if cjk {
+            format!(
+                "跑速 {:.2} 码/秒（{made_of}）{s}现在 {:.2} 码/秒",
+                base * scale,
+                m.moving
+            )
+        } else {
+            format!(
+                "run {:.2} yd/s ({made_of}){s}now {:.2} yd/s",
+                base * scale,
+                m.moving
+            )
+        });
+
+        for i in 0..m.effects.list.len() {
+            lines.push(effect_line(cjk, m.effects, i));
+        }
+
+        let state = match (m.airborne, m.effects.slow_fall()) {
+            (false, _) => t(cjk, "站在地上", "standing"),
+            (true, false) => t(cjk, "腾空", "in the air"),
+            (true, true) => t(cjk, "腾空（缓落中）", "in the air (falling slowly)"),
+        };
+        let [x, y, z] = m.pos_wow.map(|c| shown(c, 1));
+        lines.push(format!("{state}{s}x {x:.1}{s}y {y:.1}{s}z {z:.1}"));
+
+        lines.push(match m.last_jump {
+            None => t(cjk, "上一跳：还没跳过", "last jump: none yet").to_string(),
+            Some(j) => {
+                let landed = j.drop.abs();
+                if cjk {
+                    format!(
+                        "上一跳：升 {:.2}{s}{} {landed:.2}{s}水平 {:.2} 码{s}滞空 {:.2} 秒{s}起跳速度 {:.2} 码/秒",
+                        j.rise,
+                        if j.drop >= 0.0 { "落点低" } else { "落点高" },
+                        j.across,
+                        j.seconds,
+                        j.take_off_speed
+                    )
+                } else {
+                    format!(
+                        "last jump: up {:.2}{s}landed {landed:.2} {}{s}across {:.2} yd{s}{:.2} s in the air{s}took off at {:.2} yd/s",
+                        j.rise,
+                        if j.drop >= 0.0 { "lower" } else { "higher" },
+                        j.across,
+                        j.seconds,
+                        j.take_off_speed
+                    )
+                }
+            }
+        });
+
+        lines.push(
+            match (m.saved, cjk) {
+                (true, true) => "存点：有（R 回去，T 重存）",
+                (true, false) => "saved spot: yes (R goes back, T saves again)",
+                (false, true) => "存点：没有（站稳后按 T 存）",
+                (false, false) => "saved spot: none (T saves one while standing)",
+            }
+            .to_string(),
+        );
+    }
+    if let Some(message) = m.message {
+        lines.push(message.to_string());
+    }
+    lines.extend(m.file_notes.iter().map(|n| n.pick(cjk).to_string()));
+    lines
+}
+
 fn source_line(cjk: bool, face: &Face, source: &Source) -> String {
     let s = sep(cjk);
     let (tx, ty) = source.tile;
@@ -503,12 +680,13 @@ const HUD_CAMERA_ORDER: isize = 10;
 /// The render layer of the text's camera: the world is on 0 and the faces-only view on 1.
 const HUD_LAYER: usize = 2;
 
-/// Which of the three pieces of text an entity holds.
+/// Which of the pieces of text an entity holds.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 enum HudText {
     Status,
     Selection,
     Help,
+    Character,
 }
 
 /// The dark backing behind one of the pieces of text.
@@ -552,6 +730,8 @@ impl Plugin for HudPlugin {
 }
 
 const TEXT_SIZE: f32 = 15.0;
+const TEXT_COLOR: Color = Color::srgb(0.94, 0.94, 0.90);
+const UNCALIBRATED_COLOR: Color = Color::srgb(1.0, 0.82, 0.30);
 const EDGE: Val = Val::Px(10.0);
 
 fn spawn_hud(mut commands: Commands, mut fonts: Option<ResMut<Assets<Font>>>) {
@@ -604,7 +784,7 @@ fn spawn_hud(mut commands: Commands, mut fonts: Option<ResMut<Assets<Font>>>) {
                 font_size: TEXT_SIZE,
                 ..default()
             },
-            TextColor(Color::srgb(0.94, 0.94, 0.90)),
+            TextColor(TEXT_COLOR),
         )
     };
     let places = [
@@ -632,6 +812,14 @@ fn spawn_hud(mut commands: Commands, mut fonts: Option<ResMut<Assets<Font>>>) {
                 ..default()
             },
         ),
+        (
+            HudText::Character,
+            Node {
+                bottom: EDGE,
+                right: EDGE,
+                ..default()
+            },
+        ),
     ];
     for (which, place) in places {
         commands.spawn(panel(which, place)).with_child(words(which));
@@ -650,8 +838,11 @@ fn update_hud(
     selection: Res<Selection>,
     markers: Res<Markers>,
     cam: Query<&Transform, With<ViewCam>>,
+    mode: Res<Mode>,
+    colliders: Res<Colliders>,
+    character: Res<Character>,
     mut scene: ResMut<HudScene>,
-    mut texts: Query<(&HudText, &mut Text)>,
+    mut texts: Query<(&HudText, &mut Text, &mut TextColor)>,
     mut panels: Query<(&HudPanel, &mut Visibility)>,
 ) {
     let Some(font) = font else { return };
@@ -680,6 +871,21 @@ fn update_hud(
         markers_message: note.map(|n| if cjk { n.zh.as_str() } else { n.en.as_str() }),
         help_shown: scene.help_shown,
     };
+    let playing = *mode == Mode::Character;
+    let body = &character.pilot.body;
+    let character_model = CharacterModel {
+        cjk,
+        playing,
+        colliders: *colliders,
+        effects: &character.effects,
+        moving: body.horiz_vel.length(),
+        airborne: body.airborne,
+        pos_wow: bevy_to_wow(body.pos),
+        last_jump: character.recorder.last.as_ref(),
+        saved: character.save.is_some(),
+        message: character.message.as_ref().map(|n| n.pick(cjk)),
+        file_notes: &character.file_notes,
+    };
     let now = |which: HudText| match which {
         HudText::Status => status_text(&model),
         HudText::Selection => match set {
@@ -687,11 +893,22 @@ fn update_hud(
             None => String::new(),
         },
         HudText::Help => help_text(cjk),
+        HudText::Character => character_lines(&character_model).join("\n"),
     };
-    for (which, mut text) in &mut texts {
+    for (which, mut text, mut color) in &mut texts {
         let now = now(*which);
         if text.0 != now {
             text.0 = now;
+        }
+        // The character's text is amber while one is out: what it shows is not yet to be
+        // trusted as the game's own.
+        let want = if *which == HudText::Character && playing {
+            UNCALIBRATED_COLOR
+        } else {
+            TEXT_COLOR
+        };
+        if color.0 != want {
+            color.0 = want;
         }
     }
     for (panel, mut visibility) in &mut panels {
@@ -711,6 +928,9 @@ mod tests {
     use bgjs_collision::{normal, slope_degrees, CollisionSet, Confidence, LoadStats, Part};
 
     use super::*;
+    use crate::character::effects::{Effects, Note};
+    use crate::character::practice::JumpStats;
+    use crate::character::Colliders;
     use crate::keys;
     use crate::pick::{Hit, Selection};
     use crate::style::{ColorMode, Opacity};
@@ -1105,6 +1325,156 @@ mod tests {
             anchor: None,
         };
         assert_eq!(selection_text(true, &d, &stale), none);
+    }
+
+    fn playing<'a>(cjk: bool, effects: &'a Effects) -> CharacterModel<'a> {
+        CharacterModel {
+            cjk,
+            playing: true,
+            colliders: Colliders::Ready,
+            effects,
+            moving: 0.0,
+            airborne: false,
+            pos_wow: [1.0, -2.0, 3.0],
+            last_jump: None,
+            saved: false,
+            message: None,
+            file_notes: &[],
+        }
+    }
+
+    #[test]
+    fn the_character_panel_says_uncalibrated_first() {
+        let effects = Effects::defaults();
+        let zh = character_lines(&playing(true, &effects));
+        assert!(
+            zh[0].contains("角色模式") && zh[0].contains("未校准") && zh[0].contains("1.12.1"),
+            "{}",
+            zh[0]
+        );
+        let en = character_lines(&playing(false, &effects));
+        assert!(en[0].contains("UNCALIBRATED"), "{}", en[0]);
+        assert!(en.iter().all(|l| l.is_ascii()), "{en:?}");
+    }
+
+    #[test]
+    fn an_effect_shows_its_number_and_its_time_left() {
+        let mut effects = Effects::defaults();
+        let off = character_lines(&playing(true, &effects)).join("\n");
+        assert!(off.contains("1 火箭靴 +70%"), "{off}");
+        assert!(off.contains("2 降落伞披风 缓落"), "{off}");
+        assert!(!off.contains("开着"), "{off}");
+        assert!(off.contains("跑速 7.00 码/秒"), "{off}");
+
+        effects.press(1);
+        effects.tick(1.5);
+        effects.press(3);
+        effects.nudge_manual(-5.0);
+        let on = character_lines(&playing(true, &effects)).join("\n");
+        assert!(on.contains("1 火箭靴 +70% · 开着，剩 18.5 秒"), "{on}");
+        assert!(on.contains("3 旅行形态 +40% · 开着"), "{on}");
+        assert!(!on.contains("旅行形态 +40% · 开着，剩"), "{on}");
+        // What the speed is made of: the larger gain alone, and the hand-set percent on top.
+        assert!(on.contains("跑速 11.31 码/秒"), "{on}");
+        assert!(
+            on.contains("7.00 × 162%") && on.contains("手动 -5%"),
+            "{on}"
+        );
+        let en = character_lines(&playing(false, &effects));
+        assert!(en.iter().all(|l| l.is_ascii()), "{en:?}");
+        assert!(en
+            .join("\n")
+            .contains("1 Rocket Boots +70% - on, 18.5 s left"));
+    }
+
+    #[test]
+    fn the_state_says_standing_in_the_air_or_falling_slowly() {
+        let mut effects = Effects::defaults();
+        let mut m = playing(true, &effects);
+        assert!(character_lines(&m).join("\n").contains("站在地上"));
+        m.airborne = true;
+        m.moving = 11.9;
+        let air = character_lines(&m).join("\n");
+        assert!(air.contains("腾空") && !air.contains("缓落中"), "{air}");
+        assert!(air.contains("现在 11.90 码/秒"), "{air}");
+        assert!(air.contains("x 1.0") && air.contains("y -2.0") && air.contains("z 3.0"));
+        effects.press(2);
+        let mut m = playing(true, &effects);
+        m.airborne = true;
+        assert!(character_lines(&m).join("\n").contains("腾空（缓落中）"));
+    }
+
+    #[test]
+    fn the_last_jump_is_read_out() {
+        let effects = Effects::defaults();
+        let jump = JumpStats {
+            rise: 1.64,
+            drop: 0.5,
+            across: 10.12,
+            seconds: 0.85,
+            take_off_speed: 11.9,
+            from: Vec3::ZERO,
+            to: Vec3::ZERO,
+        };
+        let mut m = playing(true, &effects);
+        assert!(character_lines(&m).join("\n").contains("还没跳过"));
+        m.last_jump = Some(&jump);
+        let lines = character_lines(&m).join("\n");
+        for part in [
+            "升 1.64",
+            "落点低 0.50",
+            "水平 10.12 码",
+            "滞空 0.85 秒",
+            "起跳速度 11.90 码/秒",
+        ] {
+            assert!(lines.contains(part), "{part}: {lines}");
+        }
+        // A landing above the take-off is said that way round.
+        let up = JumpStats { drop: -1.5, ..jump };
+        m.last_jump = Some(&up);
+        assert!(character_lines(&m).join("\n").contains("落点高 1.50"));
+    }
+
+    #[test]
+    fn the_saved_spot_and_what_the_last_key_did_are_shown() {
+        let effects = Effects::defaults();
+        let mut m = playing(true, &effects);
+        assert!(character_lines(&m).join("\n").contains("存点：没有"));
+        m.saved = true;
+        m.message = Some("回到存点");
+        let notes = [Note {
+            zh: "effects.toml 第 3 行读不懂".into(),
+            en: "effects.toml: line 3 cannot be read".into(),
+        }];
+        m.file_notes = &notes;
+        let lines = character_lines(&m);
+        let all = lines.join("\n");
+        assert!(all.contains("存点：有"), "{all}");
+        assert!(lines.contains(&"回到存点".to_string()), "{all}");
+        assert!(all.contains("第 3 行读不懂"), "{all}");
+    }
+
+    #[test]
+    fn fly_mode_says_how_to_drop_a_character_and_waits_for_the_colliders() {
+        let effects = Effects::defaults();
+        let mut m = playing(true, &effects);
+        m.playing = false;
+        let ready = character_lines(&m);
+        assert_eq!(ready.len(), 1, "{ready:?}");
+        assert!(ready[0].contains("Enter") && ready[0].contains("放下角色"));
+        assert!(!ready[0].contains("未校准"));
+        m.colliders = Colliders::Building;
+        assert!(character_lines(&m)[0].contains("正在准备角色用的碰撞体"));
+        m.colliders = Colliders::None;
+        assert!(character_lines(&m).is_empty());
+        // A key that could not do its work still says why.
+        m.message = Some("角色用的碰撞体还没准备好");
+        assert_eq!(character_lines(&m), ["角色用的碰撞体还没准备好"]);
+        m.playing = false;
+        m.cjk = false;
+        m.message = None;
+        m.colliders = Colliders::Ready;
+        assert!(character_lines(&m).iter().all(|l| l.is_ascii()));
     }
 
     #[test]

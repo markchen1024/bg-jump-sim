@@ -124,11 +124,12 @@ impl CollisionSet {
                 .map(move |(i, t)| (i as u32, t, class))
         };
 
-        // Level ground, 40 yards square in 5-yard cells.
+        // Level ground in 5-yard cells: 40 yards square about the origin, and as much again to
+        // the east of it for the yard to practise in.
         let mut ground = Vec::new();
         for r in 0..8 {
-            for c in 0..8 {
-                let (x0, y0) = (-20.0 + r as f32 * 5.0, -20.0 + c as f32 * 5.0);
+            for c in 0..16 {
+                let (x0, y0) = (-20.0 + r as f32 * 5.0, -60.0 + c as f32 * 5.0);
                 ground.extend(level_quad([x0, y0], [x0 + 5.0, y0 + 5.0], 0.0));
             }
         }
@@ -209,11 +210,57 @@ impl CollisionSet {
             ),
         );
 
+        // The yard to practise in, east of the rest, laid out to be run at northwards. Four
+        // crates in a row at x -8..-5, the lowest to the west: one a character walks onto, one
+        // it must jump onto, one about as tall as a jump can be thought to reach, and one out
+        // of reach.
+        let crates = [(-27.0, 0.9), (-32.0, 1.5), (-37.0, 1.9), (-42.0, 2.4)];
+        for (n, (y, height)) in crates.into_iter().enumerate() {
+            set.push(
+                source(
+                    SourceKind::MapDoodad,
+                    &format!("demo\\crate{height}.m2"),
+                    10 + n as u32,
+                    0,
+                ),
+                Confidence::Verified,
+                numbered(
+                    box_tris([-8.0, y, 0.0], [-5.0, y + 3.0, height]),
+                    FaceClass::Visible,
+                ),
+            );
+        }
+        // Two decks two yards up with six yards of nothing between them, a little more than a
+        // running jump covers at the stock speed, and a slope up onto the southern one.
+        let deck_rise = 2.0 / 30f32.to_radians().tan();
+        let decks = [
+            box_tris([-13.0, -56.0, 0.0], [-3.0, -48.0, 2.0]),
+            box_tris([3.0, -56.0, 0.0], [13.0, -48.0, 2.0]),
+            ramp([-13.0 - deck_rise, -56.0], [-13.0, -48.0], 30.0).to_vec(),
+        ];
+        for (part, tris) in decks.into_iter().enumerate() {
+            set.push(
+                source(SourceKind::WmoGroup, "demo\\decks.wmo", 8, part as u32),
+                Confidence::Verified,
+                numbered(tris, FaceClass::Visible),
+            );
+        }
+        // A tower twenty yards up, to fall from. Nothing leads up it: a character is put on
+        // its top.
+        set.push(
+            source(SourceKind::WmoGroup, "demo\\tower.wmo", 9, 0),
+            Confidence::Verified,
+            numbered(
+                box_tris([6.0, -40.0, 0.0], [14.0, -32.0, 20.0]),
+                FaceClass::Visible,
+            ),
+        );
+
         set.stats.chunks = 2;
         set.stats.impassable_chunks = 1;
-        set.stats.wmo_instances = 2;
-        set.stats.wmo_groups = 3;
-        set.stats.map_doodads = 2;
+        set.stats.wmo_instances = 4;
+        set.stats.wmo_groups = 7;
+        set.stats.map_doodads = 6;
         set
     }
 }
@@ -337,6 +384,54 @@ mod tests {
             .faces
             .iter()
             .any(|f| (normal(&f.v)[2] - cos60).abs() < 1e-3));
+    }
+
+    /// The level faces of `d` that face up at height `z`, each as its span north and its span
+    /// west.
+    fn tops(d: &CollisionSet, z: f32) -> Vec<([f32; 2], [f32; 2])> {
+        d.faces
+            .iter()
+            .filter(|f| normal(&f.v)[2] > 0.999 && f.v.iter().all(|c| (c[2] - z).abs() < 1e-4))
+            .map(|f| {
+                let span = |axis: usize| {
+                    f.v.iter().fold([f32::MAX, f32::MIN], |[lo, hi], c| {
+                        [lo.min(c[axis]), hi.max(c[axis])]
+                    })
+                };
+                (span(0), span(1))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_demo_scene_has_a_yard_to_practise_in() {
+        let d = CollisionSet::demo();
+        // East of the first ground, level ground as far as y = -60.
+        let ground = tops(&d, 0.0);
+        assert!(ground.iter().any(|(_, y)| y[0] == -60.0));
+        // Nothing of the yard stands inside the fence of the chunk that cannot be entered,
+        // which lies north of x = 26.
+        for height in [0.9, 1.5, 1.9, 2.4, 2.0, 20.0] {
+            assert!(
+                tops(&d, height).iter().all(|(x, _)| x[1] <= 20.0),
+                "{height}"
+            );
+        }
+        // Four crates in a row, from one to walk onto to one out of a jump's reach.
+        for height in [0.9, 1.5, 1.9, 2.4] {
+            let top = tops(&d, height);
+            assert!(
+                top.iter().all(|(x, _)| *x == [-8.0, -5.0]) && !top.is_empty(),
+                "the crate {height} yd tall: {top:?}"
+            );
+        }
+        // A tower twenty yards up.
+        assert!(!tops(&d, 20.0).is_empty());
+        // Two decks two yards up with six yards of nothing between them.
+        let decks = tops(&d, 2.0);
+        assert!(decks.iter().any(|(x, _)| *x == [-13.0, -3.0]), "{decks:?}");
+        assert!(decks.iter().any(|(x, _)| *x == [3.0, 13.0]), "{decks:?}");
+        assert!(decks.iter().all(|(x, _)| x[1] <= -3.0 || x[0] >= 3.0));
     }
 
     #[test]

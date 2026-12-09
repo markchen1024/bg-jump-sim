@@ -31,7 +31,7 @@ cargo run -p bgjs-sim                     # the simulator; opens Warsong Gulch (
 | `BGJS_DEMO=1` | a small built-in scene that needs no game data |
 | `BGJS_STYLE=<spec>` | the overlay's style at startup, e.g. `mode=slope,opacity=solid,hide=ground` |
 | `BGJS_PICK=x,y[;x,y…]` | click the first window position and shift-click the rest, once loaded |
-| `BGJS_KEYS=M,B,F11` | press the named keys one after another, once loaded and after any `BGJS_PICK` |
+| `BGJS_KEYS=M,B,F11` | press the named keys one after another, once loaded and after any `BGJS_PICK`. `W*1.5` holds a key a second and a half, `W~1.5` holds it while the keys after it are pressed, `wait*2` is two seconds of nothing |
 | `BGJS_MARKERS=<file>` | keep markers and bookmarks in this file, not `bgjs/markers-<map>.toml` |
 | `BGJS_LANG=en` | the screen's text in English (it is Chinese when Windows has a Chinese font) |
 | `BGJS_CHECK=<seconds>` | run that long, print `BGJS_CHECK ok`, exit |
@@ -59,7 +59,36 @@ The same list is on screen; F1 shows and hides it.
 | B | keep the camera as a bookmark; written at once |
 | PageDown / PageUp | next / previous bookmark |
 | F11 | save markers and bookmarks again, after a save that failed |
-| F12 | read the marker file again |
+| F12 | read the marker file and the effects file again |
+| Enter | put a character where the screen's centre points; again to go back to flying |
+
+With a character out:
+
+| Key | Does |
+|---|---|
+| W S | forward / back |
+| A D | turn; strafe while the right mouse button is held |
+| Space | jump |
+| left drag / right drag | look around / turn the character; both buttons run forward |
+| wheel | camera nearer / further |
+| 1 – 9 | effects: rocket boots, parachute cloak, travel form, cat form, dash as shipped |
+| - / = | run speed by hand, 5% down / up |
+| T | save the spot the character stands on |
+| R | back to the saved spot, or to where the character was put down |
+
+The character moves by the 1.12.1 client's rules as benilla has worked them out. They have **not
+been checked against today's game**, and the screen says so for as long as a character is out:
+what a jump does here is a guess at what it does there until the two have been compared. One
+case to compare first is pinned in `bgjs-move`'s tests: a jump that peaks against the side of a
+ledge 1.9 yd tall ends on top of it, though the feet rise 1.64 yd.
+
+Effects are a name, a number key, a percent of run speed, whether they slow a fall, and how long
+they last. They live in `bgjs/effects.toml` beside the project, written with the shipped five
+the first time the program runs; edit it and press F12.
+
+The demo scene (`BGJS_DEMO=1`) has a yard east of its first ground to practise in: crates 0.9,
+1.5, 1.9 and 2.4 yd tall, two decks with a 6-yd gap between them, and a tower 20 yd up that a
+character is put on top of by pointing the camera at it and pressing Enter.
 
 Markers and bookmarks live in `bgjs/markers-<map>.toml` beside the project, which can be edited
 by hand while the program runs: it reads the file again before it adds to it. A file it cannot
