@@ -18,6 +18,10 @@ param(
     # The account on the local server. It exists on this machine alone.
     [string]$User = $(if ($env:WOW_USER) { $env:WOW_USER } else { 'JUMPER' }),
     [string]$Pass = $(if ($env:WOW_PASS) { $env:WOW_PASS } else { 'jumper' }),
+    # The realm to take from the list without a click; vmangos names its realm this.
+    [string]$Realm = $(if ($env:WOW_REALM) { $env:WOW_REALM } else { 'VMaNGOS' }),
+    # A character to enter the world as at once. Empty stops at the character screen.
+    [string]$Character = $(if ($env:WOW_CHAR) { $env:WOW_CHAR } else { '' }),
     # Where the client keeps its settings and addons: out of the checkout.
     [string]$State = $(if ($env:BENILLA_HOME) { $env:BENILLA_HOME } else { 'D:\bg-jump-sim-build\benilla-home' })
 )
@@ -52,19 +56,23 @@ if (-not (Test-Path (Join-Path $Server 'compose.yaml'))) {
     throw "no server at $Server (set BGJS_SERVER to the vmangos-deploy checkout)"
 }
 
-# Docker itself.
-docker info *> $null
-if ($LASTEXITCODE -ne 0) {
+# Docker itself. Asked through cmd: Windows PowerShell turns a native program's redirected
+# warnings into errors, and `docker info` warns on a healthy engine.
+function Test-Docker {
+    cmd /c 'docker info >nul 2>&1'
+    return $LASTEXITCODE -eq 0
+}
+if (-not (Test-Docker)) {
     Write-Host 'Starting Docker Desktop...'
     Start-Process 'C:\Program Files\Docker\Docker\Docker Desktop.exe'
-    Wait-Until { docker info *> $null; $LASTEXITCODE -eq 0 } 180 'Docker'
+    Wait-Until { Test-Docker } 180 'Docker'
 }
 
 # The server: the database, the login server and the world server.
 if (-not ((Test-Port 3724) -and (Test-Port 8085))) {
     Write-Host 'Starting the local server...'
     Push-Location $Server
-    try { docker compose up -d } finally { Pop-Location }
+    try { cmd /c 'docker compose up -d 2>&1' } finally { Pop-Location }
     Wait-Until { (Test-Port 3724) -and (Test-Port 8085) } 300 'the server'
 }
 
@@ -73,6 +81,8 @@ $env:WOW_DATA = $Data
 $env:WOW_HOST = '127.0.0.1:3724'
 $env:WOW_USER = $User
 $env:WOW_PASS = $Pass
+$env:WOW_REALM = $Realm
+if ($Character) { $env:WOW_CHAR = $Character }
 $env:BENILLA_HOME = $State
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'D:\bg-jump-sim-build\target' }
 $exe = Join-Path $target 'debug\bgjs-play.exe'

@@ -33,7 +33,9 @@ reachable from this machine only and talks to nothing of Blizzard's.
 powershell -ExecutionPolicy Bypass -File crates\bgjs-play\play.ps1
 ```
 
-`play.ps1` starts Docker and the server if they are not up, then the game, logged in. In the game:
+`play.ps1` starts Docker and the server if they are not up, then the game, logged in and past the
+realm list. It stops at the character screen, or goes straight into the world as the character
+named by `-Character` (or `WOW_CHAR`). In the game:
 
 | Typed in chat | Does |
 |---|---|
