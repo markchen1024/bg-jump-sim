@@ -1,3 +1,5 @@
 [toolchain]
-channel = "1.98.1"
+# bg-jump-sim: the MSVC host is named outright, because this machine's rustup default host is GNU
+# and benilla's C dependencies build with the MSVC tools.
+channel = "1.98.1-x86_64-pc-windows-msvc"
 components = ["clippy", "rustfmt"]

@@ -3,3 +3,7 @@
 # `release`). Env vars still prefix it: `WOW_USER=<account> WOW_PASS=<password> cargo play`.
 [alias]
 play = "run --profile play -p benilla"
+
+# bg-jump-sim: build output stays out of OneDrive, which this checkout lives in.
+[build]
+target-dir = "D:/bg-jump-sim-build/target"
