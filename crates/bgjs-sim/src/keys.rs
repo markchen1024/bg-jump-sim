@@ -29,6 +29,16 @@ pub const ALL: &[KeyLine] = &[
     ),
     line("Ctrl", "加速", "fly faster"),
     line("Wheel", "调飞行速度", "flying speed"),
+    line(
+        "Click",
+        "选中光标下的碰撞面",
+        "select the face under the cursor",
+    ),
+    line(
+        "Shift + Click",
+        "再选一点，量两点之间的距离",
+        "pick a second point and measure between the two",
+    ),
     line("F2", "碰撞面 开/关", "collision faces on/off"),
     line(
         "F3",
