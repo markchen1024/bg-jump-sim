@@ -170,7 +170,7 @@ pub fn to_text(file: &MarkerFile) -> String {
 
 /// The folder the simulator keeps its own files in: `bgjs` in the project folder, or beside
 /// the program when it runs from no source tree.
-fn folder() -> PathBuf {
+pub(crate) fn folder() -> PathBuf {
     benilla_formats::project_folder()
         .map(Path::to_path_buf)
         .or_else(|| Some(std::env::current_exe().ok()?.parent()?.to_path_buf()))
