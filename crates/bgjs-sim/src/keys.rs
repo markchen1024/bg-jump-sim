@@ -247,7 +247,7 @@ const F_KEYS: [KeyCode; 12] = [
     KeyCode::F12,
 ];
 
-/// A key the simulator answers to, by name, case aside: `F1`–`F12`, `M`, `B`, `PageUp`,
+/// A key the simulator answers to, by name, case aside: `F1`–`F12`, `M`, `B`, `J`, `K`, `PageUp`,
 /// `PageDown`, `[`, `]`, and the character's `Enter`, `1`–`9`, `-`, `=`, `T`, `R`, `W`, `A`, `S`,
 /// `D`, `Space`.
 fn key_named(name: &str) -> Option<KeyCode> {
@@ -271,6 +271,8 @@ fn key_named(name: &str) -> Option<KeyCode> {
         "d" => KeyCode::KeyD,
         "m" => KeyCode::KeyM,
         "b" => KeyCode::KeyB,
+        "j" => KeyCode::KeyJ,
+        "k" => KeyCode::KeyK,
         "pageup" => KeyCode::PageUp,
         "pagedown" => KeyCode::PageDown,
         "[" => KeyCode::BracketLeft,
@@ -510,6 +512,8 @@ mod tests {
         // What names no key the simulator answers to is left out.
         assert_eq!(parse_keys("F13,Q,,F0,F1"), [KeyCode::F1]);
         assert!(parse_keys("").is_empty());
+        // The viewer's keys for the jump tutorial.
+        assert_eq!(parse_keys("j,K"), [KeyCode::KeyJ, KeyCode::KeyK]);
     }
 
     #[test]

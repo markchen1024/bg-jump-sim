@@ -2,3 +2,6 @@
 
 pub mod explain;
 pub mod file;
+pub mod show;
+
+pub use show::{JumpsPlugin, Standing};

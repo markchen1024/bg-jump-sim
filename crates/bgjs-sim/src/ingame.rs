@@ -113,7 +113,7 @@ struct BannerText;
 
 /// The camera the banner is drawn through, over everything the game drew.
 #[derive(Component)]
-struct BannerCamera;
+pub(crate) struct BannerCamera;
 
 /// Above the game's own cameras.
 const BANNER_CAMERA_ORDER: isize = 10_000;

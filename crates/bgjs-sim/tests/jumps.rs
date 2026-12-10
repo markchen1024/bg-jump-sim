@@ -7,7 +7,7 @@ use std::time::Duration;
 use bgjs_collision::{CollisionSet, Scope};
 use bgjs_move::{body_shape, colliders, fly, spawn_colliders, testkit};
 use bgjs_sim::jumps::explain::hops;
-use bgjs_sim::jumps::file::{judge, read, Jump};
+use bgjs_sim::jumps::file::{judge, map_of, read, Jump};
 
 /// How far past a route's own points the map is kept for it, in yards.
 const MARGIN: f32 = 40.0;
@@ -37,11 +37,7 @@ fn every_jump_of_the_file_flies_as_written() {
     };
     let data = benilla_formats::wow_data_or_skip!();
     let text = std::fs::read_to_string(&path).expect("the jump file is read");
-    let map: u32 = toml::from_str::<toml::Table>(&text)
-        .ok()
-        .and_then(|t| t.get("map")?.as_integer())
-        .and_then(|m| u32::try_from(m).ok())
-        .expect("the jump file names its map");
+    let map = map_of(&text).expect("the jump file names its map");
     let file = read(&text, map).expect("the jump file is one this program reads");
 
     let mut chain = benilla_formats::open_chain(&data).unwrap();

@@ -111,6 +111,24 @@ pub fn read(text: &str, map: u32) -> Result<JumpFile, String> {
     Ok(file)
 }
 
+/// The map a jump file says it is for, when it says.
+pub fn map_of(text: &str) -> Option<u32> {
+    let map = toml::from_str::<toml::Table>(text)
+        .ok()?
+        .get("map")?
+        .as_integer()?;
+    u32::try_from(map).ok()
+}
+
+/// Reads a jump file's text for the map being shown, as [`read`] does, but a file that is
+/// plainly another map's is no file for this one, and nothing to complain of.
+pub fn read_for(text: &str, map: u32) -> Result<Option<JumpFile>, String> {
+    if map_of(text).is_some_and(|its| its != map) {
+        return Ok(None);
+    }
+    read(text, map).map(Some)
+}
+
 impl Jump {
     /// Why the jump cannot be run as written, if it cannot.
     fn problem(&self) -> Option<&'static str> {
@@ -316,6 +334,23 @@ route = [{ to = [1.0, 0.0, 0.0] }]
         let newer = read(&SAMPLE.replace("version = 1", "version = 2"), 489).unwrap_err();
         assert!(newer.contains("layout 2"), "{newer}");
         assert!(read("version = ", 489).is_err());
+    }
+
+    #[test]
+    fn a_file_says_which_map_it_is_for() {
+        assert_eq!(map_of(SAMPLE), Some(489));
+        assert_eq!(map_of("version = 1"), None);
+        assert_eq!(map_of("map = -3"), None);
+        assert_eq!(map_of("map = "), None);
+    }
+
+    #[test]
+    fn a_file_for_another_map_is_no_file_for_this_one() {
+        assert_eq!(read_for(SAMPLE, 489).unwrap().unwrap().jumps.len(), 2);
+        assert_eq!(read_for(SAMPLE, 30), Ok(None));
+        // A file for this map that cannot be used is still said to be so.
+        assert!(read_for(&SAMPLE.replace("version = 1", "version = 2"), 489).is_err());
+        assert!(read_for("version = ", 30).is_err());
     }
 
     #[test]

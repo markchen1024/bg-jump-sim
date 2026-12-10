@@ -8,6 +8,7 @@ use benilla_world::{bgwin, boot};
 
 use crate::camera::{self, ViewStart, WARSONG_MAP};
 use crate::hud::HudPlugin;
+use crate::jumps::JumpsPlugin;
 use crate::keys;
 use crate::load::{LoadInputs, LoadPlugin};
 use crate::markers::MarkersPlugin;
@@ -102,6 +103,18 @@ pub fn run(build: BuildId) -> AppExit {
         .add_plugins(crate::character::CharacterPlugin)
         .add_plugins(MarkersPlugin { map, demo })
         .add_plugins(HudPlugin { map, demo });
+    if !demo {
+        // The jump file is the one the full client reads, where its state folder is known.
+        let dir = std::env::var_os("BENILLA_HOME")
+            .filter(|home| !home.is_empty())
+            .map_or_else(crate::markers::folder, std::path::PathBuf::from);
+        app.add_plugins(JumpsPlugin {
+            dir: Some(dir),
+            toggle: KeyCode::KeyJ,
+            page: KeyCode::KeyK,
+            in_game: false,
+        });
+    }
     if std::env::var_os("BGJS_KEYS").is_some() {
         app.add_systems(
             PreUpdate,

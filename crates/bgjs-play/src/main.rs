@@ -2,7 +2,9 @@
 //! it (`benilla_app::run_with`), with the collision overlay added. The game itself is benilla's,
 //! untouched: it logs in to a 1.12.1 server and plays there.
 
-use benilla_app::{AppExit, BuildId};
+use benilla_app::{AppExit, BuildId, Objects};
+use bevy::prelude::*;
+use bgjs_sim::jumps::{JumpsPlugin, Standing};
 
 fn main() -> AppExit {
     let build = BuildId {
@@ -23,6 +25,28 @@ fn main() -> AppExit {
                 eprintln!("bgjs-play: the BgJumpSim addon was not written ({e})");
             }
         }
-        app.add_plugins(bgjs_sim::ingame::InGamePlugin);
+        app.add_plugins(bgjs_sim::ingame::InGamePlugin)
+            .add_plugins(JumpsPlugin {
+                dir: benilla_app::config_dir(),
+                toggle: KeyCode::F11,
+                page: KeyCode::F12,
+                in_game: true,
+            })
+            .add_systems(Update, stand_with_the_player);
     })
+}
+
+/// Tells the jump tutorial where the player stands: it shows the jump spot nearest there.
+fn stand_with_the_player(
+    objects: Objects,
+    places: Query<&GlobalTransform>,
+    mut standing: ResMut<Standing>,
+) {
+    let now = objects
+        .player()
+        .and_then(|me| places.get(me).ok())
+        .map_or(Standing(None), |at| Standing::at(at.translation()));
+    if *standing != now {
+        *standing = now;
+    }
 }

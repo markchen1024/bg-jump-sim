@@ -121,7 +121,7 @@ pub fn hop_line(cjk: bool, hop: &Hop) -> String {
         match hop.reach() {
             Reach::Clear => format!("{head}还高 {off:.1} 码。"),
             Reach::Carried => {
-                format!("{head}低 {off:.1} 码，靠脚下的锥面蹭上台沿：这一跳最该先实测。")
+                format!("{head}低 {off:.1} 码，靠脚下的锥面蹭上台沿（未校准的规则）。")
             }
             Reach::Short => format!("{head}低 {off:.1} 码，按规则够不到。"),
         }
@@ -130,8 +130,8 @@ pub fn hop_line(cjk: bool, hop: &Hop) -> String {
         match hop.reach() {
             Reach::Clear => format!("{head} {off:.1} yd above it there."),
             Reach::Carried => format!(
-                "{head} {off:.1} yd below it there, and the body's cone foot rides up the edge: \
-                 the jump to try first."
+                "{head} {off:.1} yd below it there, and the body's cone foot rides up the edge \
+                 (an uncalibrated rule)."
             ),
             Reach::Short => {
                 format!("{head} {off:.1} yd below it there, out of reach by the rules.")
@@ -140,24 +140,63 @@ pub fn hop_line(cjk: bool, hop: &Hop) -> String {
     }
 }
 
-/// What the screen says beside a jump spot: which one it is and for whom, the steps, the
-/// reasons, a line on each jump of it, and that none of it is checked against the game.
-/// `away` is how far the player stands from the start; `toggle` names the key that hides it.
+/// What the panel beside a jump spot shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Page {
+    /// What to do.
+    #[default]
+    Steps,
+    /// Why it works, and a line on each jump.
+    Why,
+    /// The jump's name alone.
+    Folded,
+}
+
+impl Page {
+    /// The page the page key turns to.
+    pub fn next(self) -> Self {
+        match self {
+            Page::Steps => Page::Why,
+            Page::Why => Page::Folded,
+            Page::Folded => Page::Steps,
+        }
+    }
+}
+
+/// The keys the panel names, as one says them.
+pub struct PanelKeys<'a> {
+    /// Shows and hides the tutorial.
+    pub toggle: &'a str,
+    /// Turns the panel's page.
+    pub page: &'a str,
+}
+
+/// What the screen says beside a jump spot, a page at a time: which one it is and for whom and
+/// the steps; or the reasons and a line on each jump of it; or its name alone. Every page says
+/// that none of it is checked against the game. `away` is how far the player stands from the
+/// start.
 pub fn panel(
     cjk: bool,
     jump: &Jump,
     number: usize,
     of: usize,
     away: Option<f32>,
-    toggle: &str,
+    page: Page,
+    keys: &PanelKeys,
 ) -> String {
-    let mut lines = Vec::new();
-
+    let (toggle, turn) = (keys.toggle, keys.page);
     let mut title = format!(
         "{} {number}/{of} · {}",
         t(cjk, "跳点教程", "Jump tutorial"),
         jump.name(cjk)
     );
+    if page == Page::Folded {
+        return if cjk {
+            format!("{title} · {turn} 步骤 · {toggle} 隐藏")
+        } else {
+            format!("{title} · {turn} steps · {toggle} hides")
+        };
+    }
     if let Some(at) = jump.video {
         title += &if cjk {
             format!("（视频 {}）", clock(at))
@@ -165,7 +204,7 @@ pub fn panel(
             format!(" (video {})", clock(at))
         };
     }
-    lines.push(title);
+    let mut lines = vec![title];
 
     let mut facts = Vec::new();
     if !jump.who(cjk).trim().is_empty() {
@@ -183,37 +222,48 @@ pub fn panel(
             format!("{away:.0} yd from the start")
         });
     }
+    facts.push(t(cjk, "未校准", "UNCALIBRATED").to_string());
     lines.push(facts.join(" · "));
 
-    if !jump.steps(cjk).is_empty() {
-        lines.push(t(cjk, "步骤", "Steps").to_string());
-        for (i, step) in jump.steps(cjk).iter().enumerate() {
-            lines.push(format!("{}. {step}", i + 1));
+    if page == Page::Steps {
+        if !jump.steps(cjk).is_empty() {
+            lines.push(t(cjk, "步骤", "Steps").to_string());
+            for (i, step) in jump.steps(cjk).iter().enumerate() {
+                lines.push(format!("{}. {step}", i + 1));
+            }
         }
-    }
-    if !jump.why(cjk).is_empty() {
-        lines.push(t(cjk, "原理", "Why").to_string());
-        lines.extend(jump.why(cjk).iter().map(|why| format!("· {why}")));
-    }
-    let hops = hops(jump);
-    if !hops.is_empty() {
-        lines.push(t(cjk, "每一跳", "Each jump").to_string());
-        lines.extend(hops.iter().map(|hop| hop_line(cjk, hop)));
+    } else {
+        if !jump.why(cjk).is_empty() {
+            lines.push(t(cjk, "原理", "Why").to_string());
+            lines.extend(jump.why(cjk).iter().map(|why| format!("· {why}")));
+        }
+        let hops = hops(jump);
+        if !hops.is_empty() {
+            lines.push(t(cjk, "每一跳", "Each jump").to_string());
+            lines.extend(hops.iter().map(|hop| hop_line(cjk, hop)));
+        }
+        lines.push(
+            t(
+                cjk,
+                "未校准：路线按 1.12.1 的移动规则试飞通过，还没和现在的游戏对过；\
+                 写着“蹭上台沿”的跳最该先实测。",
+                "UNCALIBRATED: the route flies by the 1.12.1 movement rules, unchecked against \
+                 today's game; try the jumps that ride up an edge first.",
+            )
+            .to_string(),
+        );
     }
 
-    lines.push(
-        t(
-            cjk,
-            "未校准：路线按 1.12.1 的移动规则试飞通过，还没和现在的游戏对过。",
-            "UNCALIBRATED: the route flies by the 1.12.1 movement rules, unchecked against \
-             today's game.",
-        )
-        .to_string(),
-    );
+    let next = match (page, cjk) {
+        (Page::Steps, true) => "原理",
+        (Page::Steps, false) => "why",
+        (_, true) => "收起",
+        (_, false) => "folds",
+    };
     lines.push(if cjk {
-        format!("{toggle} 隐藏 · /jump {number} 去起点")
+        format!("{turn} {next} · {toggle} 隐藏 · /jump {number} 去起点")
     } else {
-        format!("{toggle} hides · /jump {number} goes to the start")
+        format!("{turn} {next} · {toggle} hides · /jump {number} goes to the start")
     });
     lines.join("\n")
 }
@@ -314,7 +364,7 @@ mod tests {
         assert!(clear.contains("还高 0.6 码"), "{clear}");
         let carried = hop_line(true, &hop(1.9));
         assert!(
-            carried.contains("低 0.3 码") && carried.contains("先实测"),
+            carried.contains("低 0.3 码") && carried.contains("蹭上台沿（未校准的规则）"),
             "{carried}"
         );
         let short = hop_line(true, &hop(2.5));
@@ -328,51 +378,103 @@ mod tests {
             "{drop}"
         );
         assert!(drop.contains("5.6 yd above"), "{drop}");
-        assert!(hop_line(false, &hop(1.9)).contains("try first"));
+        assert!(hop_line(false, &hop(1.9)).contains("rides up the edge (an uncalibrated rule)"));
         assert!(hop_line(false, &hop(2.5)).contains("out of reach"));
     }
 
+    const KEYS: PanelKeys = PanelKeys {
+        toggle: "F11",
+        page: "F12",
+    };
+
     #[test]
-    fn the_panel_says_which_jump_for_whom_the_steps_and_the_reasons() {
+    fn the_steps_page_says_which_jump_for_whom_and_what_to_do() {
         let file = sample();
-        let zh = panel(true, &file.jumps[0], 1, 2, Some(12.4), "F11");
+        let zh = panel(true, &file.jumps[0], 1, 2, Some(12.4), Page::Steps, &KEYS);
+        assert_eq!(
+            zh,
+            "跳点教程 1/2 · 箱子（视频 1:15）\n\
+             牛头人德鲁伊 · 人形 · 跑速 7.0 码/秒 · 离起点 12 码 · 未校准\n\
+             步骤\n\
+             1. 跑到箱子前\n\
+             2. 起跳\n\
+             F12 原理 · F11 隐藏 · /jump 1 去起点"
+        );
+        let en = panel(false, &file.jumps[0], 1, 2, None, Page::Steps, &KEYS);
+        assert_eq!(
+            en,
+            "Jump tutorial 1/2 · The crate (video 1:15)\n\
+             牛头人德鲁伊 · 人形 · run 7.0 yd/s · UNCALIBRATED\n\
+             Steps\n\
+             1. Run up to the crate\n\
+             2. Jump\n\
+             F12 why · F11 hides · /jump 1 goes to the start"
+        );
+    }
+
+    #[test]
+    fn the_why_page_gives_the_reasons_and_a_line_on_each_jump() {
+        let file = sample();
+        let zh = panel(true, &file.jumps[0], 1, 2, Some(12.4), Page::Why, &KEYS);
         for part in [
-            "跳点教程 1/2 · 箱子（视频 1:15）",
-            "牛头人德鲁伊 · 人形 · 跑速 7.0 码/秒 · 离起点 12 码",
-            "步骤\n1. 跑到箱子前\n2. 起跳",
-            "原理\n· 箱子比一步高，比一跳低",
+            "跳点教程 1/2 · 箱子（视频 1:15）\n",
+            "原理\n· 箱子比一步高，比一跳低\n",
             "每一跳\n跳1：平移 3.0 码",
-            "未校准",
-            "F11 隐藏 · /jump 1 去起点",
+            "\n未校准：",
+            "\nF12 收起 · F11 隐藏 · /jump 1 去起点",
         ] {
             assert!(zh.contains(part), "no {part:?} in:\n{zh}");
         }
-        let en = panel(false, &file.jumps[0], 1, 2, None, "F11");
+        assert!(!zh.contains("步骤"), "{zh}");
+        let en = panel(false, &file.jumps[0], 1, 2, None, Page::Why, &KEYS);
         for part in [
-            "Jump tutorial 1/2 · The crate (video 1:15)",
-            "run 7.0 yd/s",
-            "Steps\n1. Run up to the crate\n2. Jump",
+            "Why\n· 箱子比一步高，比一跳低\n",
             "Each jump\nJump 1: 3.0 yd across",
-            "UNCALIBRATED",
-            "F11 hides · /jump 1 goes to the start",
+            "\nUNCALIBRATED: ",
+            "\nF12 folds · F11 hides · /jump 1 goes to the start",
         ] {
             assert!(en.contains(part), "no {part:?} in:\n{en}");
         }
-        assert!(
-            !en.contains("from the start"),
-            "nobody to measure from:\n{en}"
+    }
+
+    #[test]
+    fn the_folded_page_is_one_line() {
+        let file = sample();
+        assert_eq!(
+            panel(true, &file.jumps[0], 1, 2, Some(12.4), Page::Folded, &KEYS),
+            "跳点教程 1/2 · 箱子 · F12 步骤 · F11 隐藏"
         );
+        assert_eq!(
+            panel(false, &file.jumps[0], 1, 2, None, Page::Folded, &KEYS),
+            "Jump tutorial 1/2 · The crate · F12 steps · F11 hides"
+        );
+    }
+
+    #[test]
+    fn the_pages_go_round() {
+        assert_eq!(Page::default(), Page::Steps);
+        assert_eq!(Page::Steps.next(), Page::Why);
+        assert_eq!(Page::Why.next(), Page::Folded);
+        assert_eq!(Page::Folded.next(), Page::Steps);
     }
 
     #[test]
     fn a_jump_with_no_words_gets_no_empty_headings() {
         let file = sample();
-        let bare = panel(true, &file.jumps[1], 2, 2, Some(0.4), "J");
-        assert!(bare.starts_with("跳点教程 2/2 · 第二个\n"), "{bare}");
-        assert!(bare.contains("跑速 9.1 码/秒 · 离起点 0 码"), "{bare}");
-        for heading in ["步骤", "原理", "每一跳", "视频"] {
-            assert!(!bare.contains(heading), "{heading} in:\n{bare}");
+        let keys = PanelKeys {
+            toggle: "J",
+            page: "K",
+        };
+        assert_eq!(
+            panel(true, &file.jumps[1], 2, 2, Some(0.4), Page::Steps, &keys),
+            "跳点教程 2/2 · 第二个\n\
+             跑速 9.1 码/秒 · 离起点 0 码 · 未校准\n\
+             K 原理 · J 隐藏 · /jump 2 去起点"
+        );
+        let why = panel(true, &file.jumps[1], 2, 2, Some(0.4), Page::Why, &keys);
+        for heading in ["步骤", "原理\n", "每一跳", "视频"] {
+            assert!(!why.contains(heading), "{heading} in:\n{why}");
         }
-        assert!(bare.contains("J 隐藏 · /jump 2 去起点"), "{bare}");
+        assert!(why.contains("\n未校准："), "{why}");
     }
 }
