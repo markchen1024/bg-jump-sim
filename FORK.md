@@ -40,7 +40,7 @@ character screen, or goes straight into the world as the character named by `-Ch
 
 | Typed in chat | Does |
 |---|---|
-| `/wsg` | into Warsong Gulch alone: turns solo matches on, goes to your side's battlemaster, and after your right-click on the battlemaster takes the queue and the entry. Typed inside a battleground it starts the match |
+| `/wsg` | into Warsong Gulch alone: turns solo matches on, goes to your side's battlemaster, takes the queue and the entry. Typed inside a battleground it starts the match. Done unasked when the game starts (below) |
 | `/kit` | the jump kit put on: Gnomish Rocket Boots and the Parachute Cloak worn, Goblin Rocket Boots in the bags, and the Engineering they ask for. The server does it, from a premade gear template, and takes off whatever else is worn |
 | `/cd` | every cooldown cleared: the thirty seconds after putting boots on, say |
 | `/spot`, `/back` | remember where the character stands; return there |
@@ -59,8 +59,19 @@ for it, and the addon does not look after it:
 - **No cooldowns**, the server's own switch (`.cheat cooldown on <name>`), which the server holds
   for the character.
 
-The addon does three things unasked, because this is for trying one jump many times:
+The addon does four things unasked, because this is for trying one jump many times:
 
+- **Into Warsong Gulch at the start.** Two seconds after the world first comes up outside a
+  battleground the addon does what `/wsg` does, once a session; after that `/wsg` goes back in.
+  A battlemaster opens its list of battlegrounds to a right-click, and a 1.12 addon has no call
+  that makes one. So the addon selects the battlemaster by name, and the launcher right-clicks a
+  battlemaster that becomes the selection with no mouse click behind it
+  (`crates/bgjs-sim/src/master.rs`). While the server holds no place for the character the addon
+  lets the selection go and makes it again, four times in all; then it says so, and a right-click
+  of your own does the same. The server's other way into a queue, the battleground's portal, was
+  passed over: a character sent into the portal by `.go trigger` reports it in the instant of the
+  teleport, and the server may judge the report against where the character stood before
+  (benilla's `area_trigger.rs` says so).
 - **The gates open by themselves.** The server holds a match shut for two minutes. Three seconds
   after the character stands on the battleground the addon starts the match (`.bg start`), and
   sends that again until the server's countdown shows it took. Sent any earlier it is lost: the

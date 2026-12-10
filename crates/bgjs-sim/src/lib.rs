@@ -11,6 +11,7 @@ pub mod jumps;
 pub mod keys;
 pub mod load;
 pub mod markers;
+pub mod master;
 pub mod overlay;
 pub mod pick;
 pub mod style;

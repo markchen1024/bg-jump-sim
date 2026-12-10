@@ -2,7 +2,8 @@
 -- 1.12.1 server of your own where the character's account is an administrator.
 --
 --   /wsg    into Warsong Gulch: solo matches on, to the battlemaster, queue, enter. Typed
---           inside a battleground it starts the match, which opens the gates
+--           inside a battleground it starts the match, which opens the gates. The first time
+--           the world comes up outside a battleground, this is done unasked
 --   /kit    the jump kit put on: rocket boots and the parachute cloak, with the Engineering
 --           they ask for. It is a premade gear template of the server's, applied by the server
 --   /cd     every cooldown cleared (the thirty seconds after putting boots on, say)
@@ -74,6 +75,22 @@ BgJumpSim.MOST_AIMS = 3
 -- How many times the solo-match lever is pulled before giving up on reading it.
 BgJumpSim.MOST_PULLS = 3
 
+-- Whether the character goes into Warsong Gulch unasked, and how many seconds after the world
+-- first comes up: by then the server has said whether a battleground holds it already.
+BgJumpSim.AUTO = true
+BgJumpSim.AUTO_AFTER = 2
+
+-- The battlemaster opens its list to a right-click, which a 1.12 addon has no call for. The
+-- addon selects the battlemaster by name, and the launcher right-clicks a battlemaster that
+-- becomes the selection with no mouse button behind it. Seconds from the trip to the
+-- battlemaster to selecting it, seconds until it is selected again while no place is held,
+-- seconds between letting a selection go and making it again (the launcher has to see it
+-- gone), and how many times it is selected.
+BgJumpSim.SELECT_AFTER = 2
+BgJumpSim.SELECT_AGAIN = 6
+BgJumpSim.SELECT_ANEW = 1
+BgJumpSim.MOST_SELECTS = 4
+
 -- Seconds the character stands on a battleground before its match is started, seconds until
 -- the start is sent again when the server shows no countdown, and how many times it is sent.
 BgJumpSim.START_AFTER = 3
@@ -103,6 +120,14 @@ local start_in = nil
 local starts = 0
 -- Whether the cooldowns left running from before this session have been cleared.
 local cleared = false
+-- Seconds until the character goes into Warsong Gulch unasked; nil when that is not owed.
+-- And whether this session has owed it once.
+local auto_in = nil
+local went = false
+-- Seconds until the battlemaster is selected (again); nil while that is not owed. And how
+-- many times it has been.
+local select_in = nil
+local selects = 0
 
 -- Where things stand, for a check from outside: the stage of a `/wsg`, how many server
 -- commands are still waiting to go out, and the remembered spot.
@@ -161,8 +186,56 @@ local function to_master()
         return
     end
     stage = "master"
-    command(master.go)
-    say("right-click " .. master.name .. ". The queue and the entry are taken for you; if nothing happens in ten seconds, right-click again.")
+    select_in = nil
+    table.insert(queue, { line = master.go, master = true })
+    say("to " .. master.name .. ", who is asked for a place. The queue and the entry are taken for you.")
+end
+
+-- The battlemaster is selected for the launcher to right-click, for as long as the server
+-- holds no place for the character. One that is the selection already is let go first: the
+-- launcher answers a selection that is new.
+local function tend_master(elapsed)
+    if not select_in or not in_world then
+        return
+    end
+    select_in = select_in - elapsed
+    if select_in > 0 then
+        return
+    end
+    local master = BgJumpSim.MASTERS[UnitFactionGroup("player")]
+    if (stage ~= "master" and stage ~= "queued") or placed() or not master then
+        select_in = nil
+        return
+    end
+    if selects >= BgJumpSim.MOST_SELECTS then
+        select_in = nil
+        say("no list from " .. master.name .. ". Right-click " .. master.name .. ", or /wsg again.")
+        return
+    end
+    if UnitExists("target") and UnitName("target") == master.name then
+        ClearTarget()
+        select_in = BgJumpSim.SELECT_ANEW
+        return
+    end
+    selects = selects + 1
+    TargetByName(master.name)
+    select_in = BgJumpSim.SELECT_AGAIN
+end
+
+-- Once a session, a moment after the world first comes up: into Warsong Gulch, unless a
+-- battleground holds the character already.
+local function tend_auto(elapsed)
+    if not auto_in or not in_world then
+        return
+    end
+    auto_in = auto_in - elapsed
+    if auto_in > 0 then
+        return
+    end
+    auto_in = nil
+    if BgJumpSim.AUTO and not stage and not placed() then
+        BgJumpSim.Wsg()
+    end
 end
 
 -- Solo matches are a switch of the whole realm that only flips, and the realm says which way
@@ -441,6 +514,10 @@ frame:SetScript("OnEvent", function()
     elseif event == "PLAYER_ENTERING_WORLD" then
         in_world = true
         on_arrival()
+        if not went then
+            went = true
+            auto_in = BgJumpSim.AUTO_AFTER
+        end
         if not BgJumpSim.greeted then
             BgJumpSim.greeted = true
             say("/wsg into Warsong Gulch alone  -  /kit boots and parachute  -  /cd cooldowns  -  /spot and /back  -  /mid /hbase /abase  -  /jump the jump spots")
@@ -449,6 +526,8 @@ frame:SetScript("OnEvent", function()
 end)
 frame:SetScript("OnUpdate", function()
     tend_match(arg1)
+    tend_auto(arg1)
+    tend_master(arg1)
     if table.getn(queue) == 0 then
         return
     end
@@ -461,6 +540,10 @@ frame:SetScript("OnUpdate", function()
         table.remove(queue, 1)
         SendChatMessage(first.line, "SAY")
         wait = BgJumpSim.STEP
+        if first.master then
+            selects = 0
+            select_in = BgJumpSim.SELECT_AFTER
+        end
     else
         wait = BgJumpSim.AIM
     end

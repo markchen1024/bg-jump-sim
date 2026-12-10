@@ -2,9 +2,10 @@
 //! it (`benilla_app::run_with`), with the collision overlay added. The game itself is benilla's,
 //! untouched: it logs in to a 1.12.1 server and plays there.
 
-use benilla_app::{AppExit, BuildId, Objects};
+use benilla_app::{AppExit, BuildId, Interact, Objects};
 use bevy::prelude::*;
 use bgjs_sim::jumps::{JumpsPlugin, Standing};
+use bgjs_sim::master::Selected;
 
 fn main() -> AppExit {
     let build = BuildId {
@@ -35,7 +36,10 @@ fn main() -> AppExit {
                 page: KeyCode::F12,
                 in_game: true,
             })
-            .add_systems(Update, stand_with_the_player);
+            .add_systems(
+                Update,
+                (stand_with_the_player, right_click_the_battlemaster),
+            );
     })
 }
 
@@ -51,5 +55,29 @@ fn stand_with_the_player(
         .map_or(Standing(None), |at| Standing::at(at.translation()));
     if *standing != now {
         *standing = now;
+    }
+}
+
+/// Right-clicks a battlemaster the helper addon has selected, which opens its list of
+/// battlegrounds: the addon can select a unit and has no call that right-clicks one.
+fn right_click_the_battlemaster(
+    time: Res<Time>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    objects: Objects,
+    mut selected: Local<Selected>,
+    mut clicks: MessageWriter<Interact>,
+) {
+    let target = objects
+        .player()
+        .and_then(|me| objects.iter().find(|&(_, entity, _)| entity == me))
+        .and_then(|(_, _, fields)| fields.unit_target());
+    let clicked =
+        mouse.get_just_pressed().next().is_some() || mouse.get_just_released().next().is_some();
+    let master = selected.step(time.delta_secs(), clicked, target, |guid| {
+        objects.object(guid).map(|unit| unit.unit_npc_flags())
+    });
+    if let Some(entity) = master.and_then(|guid| objects.entity(guid)) {
+        info!("bgjs: the selected battlemaster is right-clicked for the addon");
+        clicks.write(Interact(entity));
     }
 }

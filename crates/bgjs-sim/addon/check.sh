@@ -23,7 +23,7 @@ target=${CARGO_TARGET_DIR:-D:/bg-jump-sim-build/target}
 harness=${BGJS_HARNESS:-$target/debug/examples/addon_harness}
 
 out=$("$harness" "$here" --probe BgJumpSim \
-    --eval 'return type(SlashCmdList.BGJSWSG) .. " " .. type(SlashCmdList.BGJSKIT) .. " " .. type(SlashCmdList.BGJSBACK)' \
+    --eval 'BgJumpSim.AUTO = false; return type(SlashCmdList.BGJSWSG) .. " " .. type(SlashCmdList.BGJSKIT) .. " " .. type(SlashCmdList.BGJSBACK)' \
     --eval 'UnitExists = function() return false end; STARTS = 0; SENT = ""; local send = SendChatMessage; SendChatMessage = function(line, kind) SENT = SENT .. "[" .. line .. "]" if line == ".bg start" then STARTS = STARTS + 1 end return send(line, kind) end; return "watching"' \
     --eval 'for name, line in pairs(BgJumpSim.PLACES) do if not (string.find(line, "^%.go xy [%-%d%.]+ [%-%d%.]+$") or string.find(line, "^%.go xyz [%-%d%.]+ [%-%d%.]+ [%-%d%.]+$")) then return "place " .. name .. " is malformed: " .. line end end return "places well formed"' \
     --eval 'return BgJumpSim.PLACES.hbase .. " | " .. BgJumpSim.PLACES.abase' \
@@ -101,6 +101,40 @@ out=$("$harness" "$here" --probe BgJumpSim \
     2>&1) || { echo "$out"; echo "CHECK: the harness failed"; exit 1; }
 
 echo "$out"
+
+# A second session, left to itself: the addon goes into Warsong Gulch unasked. The battlemaster
+# is selected by name, which the launcher answers with the right-click; here the selection is
+# only written down. A tick is a second.
+auto=$("$harness" "$here" --probe BgJumpSim \
+    --eval 'SENT = ""; AIMS = ""; TARGET = nil; local send = SendChatMessage; SendChatMessage = function(line, kind) SENT = SENT .. "[" .. line .. "]" return send(line, kind) end; UnitExists = function(unit) return unit == "target" and TARGET ~= nil end; UnitIsUnit = function() return false end; ClearTarget = function() TARGET = nil; AIMS = AIMS .. "<clear>" end; TargetByName = function(name) TARGET = name; AIMS = AIMS .. "<" .. name .. ">" end; local name = UnitName; UnitName = function(unit) if unit == "target" then return TARGET end return name(unit) end; return "left alone"' \
+    --tick 1 --tick 1 --tick 1 --tick 1 \
+    --eval 'local sent = SENT; SENT = ""; return "by itself " .. tostring(string.find(sent, "[.gm off][.debug bg]", 1, true) ~= nil) .. " " .. tostring((BgJumpSim.State()))' \
+    --event CHAT_MSG_SYSTEM 'Battlegrounds are set to 1v0 for debugging.' \
+    --tick 1 --tick 1 --tick 1 --tick 1 \
+    --eval 'local sent = SENT; SENT = ""; return "to the battlemaster " .. sent .. " " .. AIMS' \
+    --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 \
+    --eval 'return "no answer " .. AIMS' \
+    --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 \
+    --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 \
+    --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 \
+    --eval 'local n = 0; for _ in string.gfind(AIMS, "<Elfarran>") do n = n + 1 end; return "gave up after " .. n' \
+    --eval 'AIMS = ""; BgJumpSim.Wsg(); return "asked by hand"' \
+    --tick 1 --tick 1 \
+    --event CHAT_MSG_SYSTEM 'Battlegrounds are set to 1v0 for debugging.' \
+    --tick 1 --tick 1 --tick 1 --tick 1 \
+    --eval 'return "by hand " .. AIMS' \
+    --event BATTLEFIELDS_SHOW \
+    --eval 'GetBattlefieldStatus = function(i) if i == 1 then return "queued", "Warsong Gulch", 0 end return "none", "", 0 end; AIMS = ""; return (BgJumpSim.State())' \
+    --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 \
+    --eval 'return "in the queue [" .. AIMS .. "]"' \
+    --eval 'GetBattlefieldStatus = function() return "none", "", 0 end; SENT = ""; return "out of it"' \
+    --event PLAYER_LEAVING_WORLD \
+    --event PLAYER_ENTERING_WORLD \
+    --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 \
+    --eval 'return "once " .. tostring(string.find(SENT, ".debug bg", 1, true) == nil)' \
+    2>&1) || { echo "$auto"; echo "CHECK: the harness failed"; exit 1; }
+echo "$auto"
+
 fail=0
 want() {
     if ! printf '%s\n' "$out" | grep -qF -- "$1"; then
@@ -169,7 +203,28 @@ want '= nowhere to go []'
 # sends anything. With a spot's number it sends that spot's own command, inside a match only.
 want '= jumped [.go xyz 0.00 0.00 0.50]'
 want '= outside []'
-if printf '%s\n' "$out" | grep -q 'ERROR\|RAISED\|SYNTAX'; then
+# Left to itself, the addon does what /wsg does a moment after the world first comes up outside
+# a battleground: solo matches on, then to the battlemaster, who is then selected by name.
+want_auto() {
+    if ! printf '%s\n' "$auto" | grep -qF -- "$1"; then
+        echo "CHECK: missing (left alone): $1"
+        fail=1
+    fi
+}
+want_auto '= by itself true lever'
+want_auto '= to the battlemaster [.go xyz -8454.62 318.85 120.97 0] <Elfarran>'
+# No list opens: the selection is let go and made again, four times in all, and then no more.
+want_auto '= no answer <Elfarran><clear><Elfarran>'
+want_auto '= gave up after 4'
+# /wsg by hand selects the battlemaster too, and starts the count again. The battlemaster is
+# still the selection from before, so it is let go first.
+want_auto '= by hand <clear><Elfarran>'
+# With a place in the queue there is nothing left to ask the battlemaster.
+want_auto '= queued'
+want_auto '= in the queue []'
+# It happens once: back in the world outside a battleground, nothing is done unasked.
+want_auto '= once true'
+if printf '%s\n' "$out$auto" | grep -q 'ERROR\|RAISED\|SYNTAX'; then
     echo "CHECK: the addon raised"
     fail=1
 fi
