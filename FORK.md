@@ -33,30 +33,45 @@ reachable from this machine only and talks to nothing of Blizzard's.
 powershell -ExecutionPolicy Bypass -File crates\bgjs-play\play.ps1
 ```
 
-`play.ps1` starts Docker and the server if they are not up, then the game, logged in and past the
-realm list. It stops at the character screen, or goes straight into the world as the character
-named by `-Character` (or `WOW_CHAR`). In the game:
+`play.ps1` starts Docker and the server if they are not up, adds the jump kit to the server if it
+is not there (below), then starts the game, logged in and past the realm list. It stops at the
+character screen, or goes straight into the world as the character named by `-Character` (or
+`WOW_CHAR`). In the game:
 
 | Typed in chat | Does |
 |---|---|
 | `/wsg` | into Warsong Gulch alone: turns solo matches on, goes to your side's battlemaster, and after your right-click on the battlemaster takes the queue and the entry. Typed inside a battleground it starts the match |
-| `/kit` | Goblin Rocket Boots, Gnomish Rocket Boots and the Parachute Cloak into the bags; cooldowns cleared |
-| `/cd` | every cooldown cleared |
+| `/kit` | the jump kit put on: Gnomish Rocket Boots and the Parachute Cloak worn, Goblin Rocket Boots in the bags, and the Engineering they ask for. The server does it, from a premade gear template, and takes off whatever else is worn |
+| `/cd` | every cooldown cleared: the thirty seconds after putting boots on, say |
 | `/spot`, `/back` | remember where the character stands; return there |
 | `/mid`, `/hbase`, `/abase` | inside the match: to the middle of the field, the Horde flag room, the Alliance flag room |
 
-The addon also does three things unasked, because this is for trying one jump many times:
+The items, the spells, the skills and the battleground are the server's own, as they come. What
+practising alone asks for on top of them is kept on the server wherever the server has a place
+for it, and the addon does not look after it:
+
+- **Settings**, in `mangosd.conf` (the table further down).
+- **The jump kit**, as premade gear templates of the server's own kind, one per class
+  (`crates/bgjs-play/practice.sql`). The server's `.character premade gear` gives a character one,
+  and with it the Engineering the items ask for, so no skill or item is set by hand. `play.ps1`
+  adds the templates when the server has none; its world restarts for that, in ten seconds.
+- **No cooldowns**, the server's own switch (`.cheat cooldown on <name>`), which the server holds
+  for the character.
+
+The addon does three things unasked, because this is for trying one jump many times:
 
 - **The gates open by themselves.** The server holds a match shut for two minutes. Three seconds
   after the character stands on the battleground the addon starts the match (`.bg start`), and
   sends that again until the server's countdown shows it took. Sent any earlier it is lost: the
   server's first tick with the character on the map sets the two minutes again.
-- **Rocket boots and the cloak stay ready.** Whenever a pair of rocket boots or the cloak that is
-  worn goes on cooldown (thirty seconds from putting it on, minutes from using it), every cooldown
-  is cleared, within about a second.
-- **Commands are aimed at the character.** The server's `.cooldown`, `.gps` and `.additem` act on
-  whatever is selected, so with something else selected the addon selects the character itself
-  first. The selection stays on the character afterwards.
+- **Cooldowns are switched off.** Each time the world comes up the addon asks the server for its
+  switch, for the character by name; at login it also clears what was left running from before.
+  Nothing used after that goes on cooldown. The switch does not cover the thirty seconds an item
+  is held after being put on: `/cd` clears those.
+- **`/cd` and `/kit` are aimed at the character.** Their two commands (`.cooldown clear`,
+  `.character premade gear`) take no name and act on whatever is selected, so with something else
+  selected the addon selects the character itself first, and the selection stays there. Every
+  other command names the character or acts on it anyway, and leaves the selection alone.
 
 `play.ps1` keeps the game's log of a session in `Logs\play.log` under the client's state folder
 (`D:\bg-jump-sim-build\benilla-home` unless told otherwise), and the session before it beside it.
@@ -99,9 +114,9 @@ not a thing to trust.
 6. Make the account an administrator, which the solo-match switch needs. In the server's console
    (`docker compose attach mangosd`, or `python crates/bgjs-play/server_console.py "<line>" ...`):
    `account create <NAME> <password>`, then `account set gmlevel <NAME> 6`.
-7. Create the character in the game. `/kit` needs Engineering for two of its three items: type
-   `.learn 12656` and `.setskill 202 300 300` once. `.learn all_myclass` teaches the class's
-   spells and talents.
+7. Create the character in the game and type `/kit`. `.learn all_myclass` teaches the class's
+   spells and every one of its talents: more than a character of the real game has at once, and
+   some of them change how fast it moves.
 
 The server answers in the language of the client's game data, and so does the interface.
 

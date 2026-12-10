@@ -3,19 +3,21 @@
 --
 --   /wsg    into Warsong Gulch: solo matches on, to the battlemaster, queue, enter. Typed
 --           inside a battleground it starts the match, which opens the gates
---   /kit    the jump kit into the bags, and every cooldown cleared
---   /cd     every cooldown cleared
+--   /kit    the jump kit put on: rocket boots and the parachute cloak, with the Engineering
+--           they ask for. It is a premade gear template of the server's, applied by the server
+--   /cd     every cooldown cleared (the thirty seconds after putting boots on, say)
 --   /spot   remember where the character stands
 --   /back   return to the remembered spot
 --   /mid    to the middle of the field    (these three inside the match only)
 --   /hbase  to the Horde flag room
 --   /abase  to the Alliance flag room
 --
--- A match is started as soon as the character stands on a battleground, and rocket boots or
--- the cloak that are worn never stay on cooldown: this is for trying one jump many times.
+-- A match is started as soon as the character stands on a battleground, and the server's own
+-- switch for it keeps the character free of cooldowns: this is for trying one jump many times.
 --
 -- Written in the 1.12 dialect (Lua 5.0: `this`, `event`, `arg1`). Every server command goes
--- out as a chat line that starts with a dot, the way a player types one.
+-- out as a chat line that starts with a dot, the way a player types one. What the server can
+-- hold by itself it holds: the addon asks for it once and does not look after it.
 --
 -- Its messages are in English: the 1.12 client's fonts have no Chinese in them.
 
@@ -27,8 +29,19 @@ BgJumpSim.MASTERS = {
     Alliance = { name = "Elfarran", go = ".go xyz -8454.62 318.85 120.97 0" },
 }
 
--- Goblin Rocket Boots, Gnomish Rocket Boots, Parachute Cloak.
-BgJumpSim.KIT = { 7189, 10724, 10518 }
+-- The jump kit: the server's premade gear template for each class, by the class's name in the
+-- client's own spelling. `crates/bgjs-play/practice.sql` adds the templates to the server.
+BgJumpSim.KITS = {
+    WARRIOR = 7001,
+    PALADIN = 7002,
+    HUNTER = 7003,
+    ROGUE = 7004,
+    PRIEST = 7005,
+    SHAMAN = 7007,
+    MAGE = 7008,
+    WARLOCK = 7009,
+    DRUID = 7011,
+}
 
 -- Places on the Warsong Gulch map. The server's `.go xyz` takes a height; its `.go xy` takes
 -- none and puts the character on the ground there. The flag rooms are where the server puts
@@ -62,13 +75,6 @@ BgJumpSim.START_AFTER = 3
 BgJumpSim.START_AGAIN = 5
 BgJumpSim.MOST_STARTS = 3
 
--- Where the kit is worn (feet, back), seconds between two looks at its cooldowns, seconds
--- left alone after clearing them, and the longest cooldown that is not an item's own.
-BgJumpSim.KIT_SLOTS = { 8, 15 }
-BgJumpSim.KIT_EVERY = 1
-BgJumpSim.KIT_REST = 3
-BgJumpSim.KIT_GLOBAL = 1.5
-
 local queue = {}
 local wait = 0
 local aims = 0
@@ -90,8 +96,8 @@ local begun = false
 -- Seconds until the start goes out (again); nil while none is owed. And how many went out.
 local start_in = nil
 local starts = 0
--- Seconds until the kit's cooldowns are looked at again.
-local kit_in = 0
+-- Whether the cooldowns left running from before this session have been cleared.
+local cleared = false
 
 -- Where things stand, for a check from outside: the stage of a `/wsg`, how many server
 -- commands are still waiting to go out, and the remembered spot.
@@ -103,8 +109,14 @@ local function say(text)
     DEFAULT_CHAT_FRAME:AddMessage("|cffffd24dBgJumpSim|r " .. text)
 end
 
+-- A server command waits its turn. Most act on the character or name it; `command_on_self` is
+-- for the ones that act on whatever the character has selected (see `aimed`).
 local function command(line)
-    table.insert(queue, line)
+    table.insert(queue, { line = line })
+end
+
+local function command_on_self(line)
+    table.insert(queue, { line = line, aim = true })
 end
 
 local function has_any(text, words)
@@ -178,36 +190,31 @@ function BgJumpSim.Wsg()
     pull_lever()
 end
 
--- The server tells the client, so the buttons light up again too.
+-- The server tells the client, so the buttons light up again too. It takes no name: it acts on
+-- what is selected.
 local function clear_cooldowns()
-    command(".cooldown clear")
+    command_on_self(".cooldown clear")
 end
 
--- Whether rocket boots or the cloak are worn and on a cooldown of their own.
-local function kit_cooling()
-    for i = 1, table.getn(BgJumpSim.KIT_SLOTS) do
-        local slot = BgJumpSim.KIT_SLOTS[i]
-        local link = GetInventoryItemLink("player", slot)
-        if link then
-            for k = 1, table.getn(BgJumpSim.KIT) do
-                if strfind(link, "item:" .. BgJumpSim.KIT[k] .. ":", 1, true) then
-                    local _, length = GetInventoryItemCooldown("player", slot)
-                    if length and length > BgJumpSim.KIT_GLOBAL then
-                        return true
-                    end
-                end
-            end
-        end
-    end
-    return false
+-- The server's own switch: while it is on, nothing the character uses goes on cooldown. It is
+-- the server that holds it, for the character it is given by name. It does not end a cooldown
+-- that is already running, and not the thirty seconds an item is held after being put on.
+local function cooldowns_off()
+    command(".cheat cooldown on " .. UnitName("player"))
 end
 
+-- The server gives the kit: its template takes off what is worn, puts the boots and the cloak
+-- on, and raises Engineering to what they ask.
 function BgJumpSim.Kit()
-    for i = 1, table.getn(BgJumpSim.KIT) do
-        command(".additem " .. BgJumpSim.KIT[i])
+    local _, class = UnitClass("player")
+    local kit = BgJumpSim.KITS[class or ""]
+    if not kit then
+        say("no jump kit for this class.")
+        return
     end
+    command_on_self(".character premade gear " .. kit)
     clear_cooldowns()
-    say("rocket boots and the parachute cloak are in your bags; cooldowns cleared.")
+    say("the server's jump kit: rocket boots and the parachute cloak are on, the other boots in your bags.")
 end
 
 function BgJumpSim.Cooldowns()
@@ -215,9 +222,10 @@ function BgJumpSim.Cooldowns()
     say("cooldowns cleared.")
 end
 
+-- By name, the server answers with the character's place whatever is selected.
 function BgJumpSim.Spot()
     asking = true
-    command(".gps")
+    command(".gps " .. UnitName("player"))
 end
 
 function BgJumpSim.Back()
@@ -313,7 +321,7 @@ local function on_countdown()
     if start_in and starts > 0 then
         start_in = nil
         begun = true
-        say("the match is started: the gates are opening. The boots and the cloak stay ready.")
+        say("the match is started: the gates are opening.")
     end
 end
 
@@ -348,24 +356,23 @@ local function tend_match(elapsed)
     start_in = BgJumpSim.START_AGAIN
 end
 
-local function tend_kit(elapsed)
-    kit_in = kit_in - elapsed
-    if kit_in > 0 then
-        return
-    end
-    kit_in = BgJumpSim.KIT_EVERY
-    if in_world and table.getn(queue) == 0 and kit_cooling() then
+-- Each time the world comes up the server is asked to keep the character free of cooldowns;
+-- how long it would remember the switch by itself has not been looked into. The first time,
+-- what was left running from before is cleared too.
+local function on_arrival()
+    cooldowns_off()
+    if not cleared then
+        cleared = true
         clear_cooldowns()
-        kit_in = BgJumpSim.KIT_REST
     end
 end
 
--- Several of the server's commands (`.cooldown`, `.gps`, `.additem`) act on whatever the
--- character has selected, and on the character itself only when that is itself or nothing:
--- `/cd` with the battlemaster selected clears the battlemaster's cooldowns. So with something
--- else selected the character selects itself first, and the command follows in a later frame,
--- because the client tells the server of a new selection in its own time. After a few tries
--- the command goes out whatever is selected.
+-- Some of the server's commands (`.cooldown clear`, `.character premade gear`) take no name
+-- and act on whatever the character has selected, on the character itself only when that is
+-- itself or nothing: `/cd` with the battlemaster selected clears the battlemaster's cooldowns.
+-- So with something else selected the character selects itself first, and the command follows
+-- in a later frame, because the client tells the server of a new selection in its own time.
+-- After a few tries the command goes out whatever is selected.
 local function aimed()
     if aims < BgJumpSim.MOST_AIMS and UnitExists("target") and not UnitIsUnit("target", "player") then
         aims = aims + 1
@@ -400,6 +407,7 @@ frame:SetScript("OnEvent", function()
         on_status()
     elseif event == "PLAYER_ENTERING_WORLD" then
         in_world = true
+        on_arrival()
         if not BgJumpSim.greeted then
             BgJumpSim.greeted = true
             say("/wsg into Warsong Gulch alone  -  /kit boots and parachute  -  /cd cooldowns  -  /spot and /back  -  /mid /hbase /abase")
@@ -408,7 +416,6 @@ frame:SetScript("OnEvent", function()
 end)
 frame:SetScript("OnUpdate", function()
     tend_match(arg1)
-    tend_kit(arg1)
     if table.getn(queue) == 0 then
         return
     end
@@ -416,8 +423,10 @@ frame:SetScript("OnUpdate", function()
     if wait > 0 then
         return
     end
-    if aimed() then
-        SendChatMessage(table.remove(queue, 1), "SAY")
+    local first = queue[1]
+    if not first.aim or aimed() then
+        table.remove(queue, 1)
+        SendChatMessage(first.line, "SAY")
         wait = BgJumpSim.STEP
     else
         wait = BgJumpSim.AIM

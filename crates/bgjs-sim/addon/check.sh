@@ -9,17 +9,31 @@
 # keeps a target dummy selected that no call deselects, so the check starts by saying that
 # nothing is selected.
 # A `--tick 1` is one frame a second long: the addon sends one waiting server command in it.
+#
+# It also holds the addon to `crates/bgjs-play/practice.sql`: the kit is a premade gear template
+# of the server's, one per class, and `/kit` must ask for the ones that file adds.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
+sql="$here/../../bgjs-play/practice.sql"
+# The templates the file adds, and how many items it puts in them.
+sql_kits=$(sed -n "s/^(\(70[0-9][0-9]\), [0-9]*, 60, 0, 'jump-kit').*/\1/p" "$sql" | tr '\n' ' ' | sed 's/ $//')
+sql_items=$(grep -c '^(70[0-9][0-9], [0-9]*, 0, 0)' "$sql" || true)
 target=${CARGO_TARGET_DIR:-D:/bg-jump-sim-build/target}
 harness=${BGJS_HARNESS:-$target/debug/examples/addon_harness}
 
 out=$("$harness" "$here" --probe BgJumpSim \
     --eval 'return type(SlashCmdList.BGJSWSG) .. " " .. type(SlashCmdList.BGJSKIT) .. " " .. type(SlashCmdList.BGJSBACK)' \
-    --eval 'UnitExists = function() return false end; STARTS = 0; local send = SendChatMessage; SendChatMessage = function(line, kind) if line == ".bg start" then STARTS = STARTS + 1 end return send(line, kind) end; return "watching"' \
+    --eval 'UnitExists = function() return false end; STARTS = 0; SENT = ""; local send = SendChatMessage; SendChatMessage = function(line, kind) SENT = SENT .. "[" .. line .. "]" if line == ".bg start" then STARTS = STARTS + 1 end return send(line, kind) end; return "watching"' \
     --eval 'for name, line in pairs(BgJumpSim.PLACES) do if not (string.find(line, "^%.go xy [%-%d%.]+ [%-%d%.]+$") or string.find(line, "^%.go xyz [%-%d%.]+ [%-%d%.]+ [%-%d%.]+$")) then return "place " .. name .. " is malformed: " .. line end end return "places well formed"' \
     --eval 'return BgJumpSim.PLACES.hbase .. " | " .. BgJumpSim.PLACES.abase' \
+    --eval 'local ids = {} for _, id in pairs(BgJumpSim.KITS) do table.insert(ids, id) end table.sort(ids) return "kits " .. table.concat(ids, " ")' \
+    --tick 1 --tick 1 \
+    --eval 'local got = SENT; SENT = ""; return "first arrival " .. got' \
+    --event PLAYER_LEAVING_WORLD \
+    --event PLAYER_ENTERING_WORLD \
+    --tick 1 --tick 1 --tick 1 \
+    --eval 'local got = SENT; SENT = ""; return "arrived again " .. tostring(got == "[.cheat cooldown on " .. UnitName("player") .. "]") .. " " .. got' \
     --eval 'BgJumpSim.Wsg(); return (BgJumpSim.State())' \
     --tick 1 --tick 1 \
     --event CHAT_MSG_SYSTEM 'Schlachtfelder sind auf normale Spielerzahl eingestellt.' \
@@ -55,24 +69,25 @@ out=$("$harness" "$here" --probe BgJumpSim \
     --tick 1 \
     --event CHAT_MSG_SYSTEM 'X: -12.500000 Y: 34.250000 Z: 5.000000 Orientation: 1.000000' \
     --eval 'local _, _, spot = BgJumpSim.State(); return spot[1] .. " " .. spot[2] .. " " .. spot[3]' \
-    --eval 'BgJumpSim.Back(); BgJumpSim.Kit(); BgJumpSim.Cooldowns(); local _, waiting = BgJumpSim.State(); return waiting' \
+    --eval 'SENT = ""; BgJumpSim.Back(); BgJumpSim.Kit(); BgJumpSim.Cooldowns(); local _, waiting = BgJumpSim.State(); return waiting' \
     --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 --tick 1 \
+    --eval 'return "went out " .. SENT' \
     --eval 'LINES = ""; local send = SendChatMessage; SendChatMessage = function(line, kind) LINES = LINES .. line return send(line, kind) end; SELF = false; UnitExists = function(unit) return unit == "target" end; UnitIsUnit = function() return SELF end; TargetUnit = function(unit) LINES = LINES .. "<" .. unit .. ">" SELF = true end; BgJumpSim.Cooldowns(); return "something else selected"' \
     --tick 1 \
     --eval 'return "aiming [" .. LINES .. "]"' \
     --tick 1 \
     --eval 'local lines = LINES; LINES = ""; UnitExists = function() return false end; return "aimed [" .. lines .. "]"' \
-    --eval 'GetInventoryItemLink = function(unit, slot) if slot == 8 then return "|cff1eff00|Hitem:1234:0:0:0|h[Plain Boots]|h|r" end end; GetInventoryItemCooldown = function(unit, slot) if slot == 8 then return 100, 1800, 1 end return 0, 0, 1 end; return "other boots cooling"' \
+    --eval 'GetInventoryItemLink = function(unit, slot) if slot == 8 then return "|cff1eff00|Hitem:10724:0:0:0|h[Gnomish Rocket Boots]|h|r" end end; GetInventoryItemCooldown = function(unit, slot) if slot == 8 then return 100, 1800, 1 end return 0, 0, 1 end; return "rocket boots cooling"' \
     --tick 1 --tick 1 --tick 1 --tick 1 \
-    --eval 'return "not the kit [" .. LINES .. "]"' \
-    --eval 'GetInventoryItemLink = function(unit, slot) if slot == 8 then return "|cff1eff00|Hitem:10724:0:0:0|h[Gnomish Rocket Boots]|h|r" end end; return "rocket boots cooling"' \
-    --tick 1 --tick 1 \
-    --eval 'return "the kit [" .. LINES .. "]"' \
-    --eval 'LINES = ""; GetInventoryItemLink = function() end; UnitExists = function(unit) return unit == "target" end; UnitIsUnit = function() return false end; TargetUnit = function() end; BgJumpSim.Spot(); return "a selection that stays"' \
+    --eval 'return "nothing watched [" .. LINES .. "]"' \
+    --eval 'LINES = ""; UnitExists = function(unit) return unit == "target" end; UnitIsUnit = function() return false end; TARGETED = 0; TargetUnit = function() TARGETED = TARGETED + 1 end; BgJumpSim.Cooldowns(); return "a selection that stays"' \
     --tick 1 --tick 1 --tick 1 \
     --eval 'return "held [" .. LINES .. "]"' \
     --tick 1 \
     --eval 'return "sent anyway [" .. LINES .. "]"' \
+    --eval 'LINES = ""; TARGETED = 0; BgJumpSim.Spot(); return "asked by name"' \
+    --tick 1 \
+    --eval 'return "by name " .. tostring(LINES == ".gps " .. UnitName("player")) .. " " .. TARGETED' \
     2>&1) || { echo "$out"; echo "CHECK: the harness failed"; exit 1; }
 
 echo "$out"
@@ -108,20 +123,34 @@ want '= no countdown 2'
 want '= countdown seen 2'
 # /wsg typed inside the battleground starts the match by hand.
 want '= by hand 3'
-# /spot reads the server's own line, and /back, /kit and /cd queue 1 + 4 + 1 commands.
+# /spot reads the server's own line, and /back, /kit and /cd queue 1 + 2 + 1 commands. The kit
+# is the server's own premade gear template for the character's class (the harness seats a
+# warrior), and the thirty seconds a worn item is held after being put on are cleared after it.
 want '= -12.500000 34.250000 5.000000'
-want '= 6'
+want '= 4'
+want '= went out [.go xyz -12.500000 34.250000 5.000000][.character premade gear 7001][.cooldown clear][.cooldown clear]'
+# The templates `/kit` asks for are the ones practice.sql adds, with three items in each.
+[ -n "$sql_kits" ] || { echo "CHECK: no jump-kit templates in $sql"; fail=1; }
+want "= kits $sql_kits"
+[ "$sql_items" = "$(( $(printf '%s\n' $sql_kits | wc -l) * 3 ))" ] || { echo "CHECK: $sql_items items for the templates [$sql_kits], three each wanted"; fail=1; }
+# Cooldowns are switched off on the server, for the character by name, each time the world comes
+# up; the first time, what was left running from before is cleared as well. The harness has
+# logged its character in before the first step here: the switch went out then, and the clear,
+# which acts on what is selected, was held by the harness's target dummy until the check said
+# that nothing is selected.
+want '= first arrival [.cooldown clear]'
+want '= arrived again true'
 # The server's commands act on what is selected: with something else selected, the character
 # selects itself first, and the command follows in a later frame.
 want '= aiming [<player>]'
 want '= aimed [<player>.cooldown clear]'
 # A selection that will not move holds a command for three tries, not for ever.
 want '= held []'
-want '= sent anyway [.gps]'
-# Rocket boots or the cloak worn and on cooldown have every cooldown cleared, once; other boots
-# are left alone.
-want '= not the kit []'
-want '= the kit [.cooldown clear]'
+want '= sent anyway [.cooldown clear]'
+# A command that names the character goes out at once, whatever is selected, and selects nothing.
+want '= by name true 0'
+# Nothing is watched and cleared behind the player's back: rocket boots on cooldown stay so.
+want '= nothing watched []'
 if printf '%s\n' "$out" | grep -q 'ERROR\|RAISED\|SYNTAX'; then
     echo "CHECK: the addon raised"
     fail=1

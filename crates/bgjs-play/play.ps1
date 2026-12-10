@@ -78,6 +78,37 @@ if (-not ((Test-Port 3724) -and (Test-Port 8085))) {
     Wait-Until { (Test-Port 3724) -and (Test-Port 8085) } 300 'the server'
 }
 
+# What practising asks of the server beyond its settings: the jump kit, as premade gear templates
+# of the server's own kind (`practice.sql`). The world server reads them when it starts, so adding
+# them restarts it, which takes ten seconds. That happens once, and again after an update of the
+# server that rebuilt its world database.
+function Invoke-Compose([string]$line) {
+    Push-Location $Server
+    try { return cmd /c "docker compose $line 2>nul" } finally { Pop-Location }
+}
+$practice = Join-Path $PSScriptRoot 'practice.sql'
+$wanted = '{0} {1}' -f @(Select-String -Path $practice -Pattern "^\(\d+, \d+, 60, 0, 'jump-kit'\)").Count,
+    @(Select-String -Path $practice -Pattern '^\(\d+, \d+, 0, 0\)').Count
+$mariadb = 'exec -T database mariadb -umangos -pmangos -N -B mangos'
+$count = "SELECT CONCAT((SELECT COUNT(*) FROM player_premade_item_template WHERE name = 'jump-kit'), ' '," +
+    " (SELECT COUNT(*) FROM player_premade_item WHERE entry IN" +
+    " (SELECT entry FROM player_premade_item_template WHERE name = 'jump-kit')))"
+$answer = Invoke-Compose "$mariadb -e `"$count`""
+$there = "$answer".Trim()
+if ($there -notmatch '^\d+ \d+$') {
+    Write-Warning "the server's database did not say whether the jump kit is there; /kit may find none"
+} elseif ($there -ne $wanted) {
+    Write-Host 'Adding the jump kit to the server, and restarting its world...'
+    Push-Location $Server
+    try { cmd /c "docker compose $mariadb < `"$practice`" 2>&1" } finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0) { throw "the jump kit could not be added to the server ($practice)" }
+    Invoke-Compose 'restart mangosd' | Out-Null
+    Wait-Until {
+        $health = Invoke-Compose 'ps --format "{{.Health}}" mangosd'
+        "$health".Trim() -eq 'healthy'
+    } 180 'the world server'
+}
+
 # The game.
 $env:WOW_DATA = $Data
 $env:WOW_HOST = '127.0.0.1:3724'
