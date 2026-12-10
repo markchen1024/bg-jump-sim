@@ -43,7 +43,7 @@ pub struct Flown {
     /// How many of the route's points were got to, in order.
     pub reached: usize,
     /// Where the body was as it got to each of them. A point counts by its place on the map
-    /// alone, so one fallen past far below it counts too: the height here tells the two apart.
+    /// alone, so one run under or flown over counts too: the height here tells them apart.
     pub passed: Vec<Vec3>,
     /// Where the body was when the run ended.
     pub end: Vec3,
@@ -110,12 +110,9 @@ pub fn fly(
             }
             continue;
         };
-        // A point is got to within a step's travel of it, or, in the air where nothing steers,
-        // on going past it.
-        let left = flat(leg.to - body.pos);
-        let near = left.length() <= route.speeds.run * dt;
-        let past = body.airborne && left.dot(body.horiz_vel) <= 0.0;
-        if near || past {
+        // A point is got to within a step's travel of it, on the map: a body carried past it in
+        // the air turns back for it once it stands.
+        if flat(leg.to - body.pos).length() <= route.speeds.run * dt {
             flown.reached += 1;
             flown.passed.push(body.pos);
             jump_due = leg.hop;
@@ -242,6 +239,20 @@ mod tests {
         );
         assert!(flown.passed[1].y < 0.1, "{:?}", flown.passed[1]);
         assert!(level_gap(flown.passed[1], Vec3::new(0.0, 0.0, 3.0)) < 0.15);
+    }
+
+    #[test]
+    fn a_point_the_body_is_carried_away_from_in_the_air_is_not_got_to() {
+        // Off the ledge's edge to the south, and then a point back on top, behind the fall.
+        let route = Route {
+            start: Vec3::new(0.0, 1.55, -3.0),
+            legs: vec![to(0.0, 1.5, 1.0), to(0.0, 1.5, -8.0)],
+            speeds: Speeds::stock(),
+        };
+        let flown = run(ledge(1.5), route, 4.0);
+        assert_eq!(flown.reached, 1, "{:?}", flown.passed);
+        // Back at the foot of the riser, which it cannot step up.
+        assert!(flown.end.y < 0.1 && flown.end.z > 0.0, "{:?}", flown.end);
     }
 
     #[test]
