@@ -45,6 +45,7 @@ character screen, or goes straight into the world as the character named by `-Ch
 | `/cd` | every cooldown cleared: the thirty seconds after putting boots on, say |
 | `/spot`, `/back` | remember where the character stands; return there |
 | `/mid`, `/hbase`, `/abase` | inside the match: to the middle of the field, the Horde flag room, the Alliance flag room |
+| `/jump`, `/jump 2` | the jump spots of the tutorial (below), listed; inside the match, to where the second one starts |
 
 The items, the spells, the skills and the battleground are the server's own, as they come. What
 practising alone asks for on top of them is kept on the server wherever the server has a place
@@ -80,6 +81,8 @@ The addon does three things unasked, because this is for trying one jump many ti
 |---|---|
 | F2 | the collision faces on and off. The first press on a map reads that map's faces |
 | F3 to F10, `[` `]` | the overlay's style, as in the viewer's list below |
+| F11 | the jump tutorial on and off |
+| F12 | the tutorial's panel: the steps, the reasons, the name alone |
 
 **Uncalibrated.** The jump rules are benilla's rewrite of 1.12.1's and the server is 1.12.1's.
 Neither has been checked against the game as it is played today, and the top of the screen says so.
@@ -122,6 +125,84 @@ The server answers in the language of the client's game data, and so does the in
 
 `crates/bgjs-sim/addon/check.sh` checks the addon without a server, in benilla's addon harness.
 
+## The jump tutorial
+
+A jump spot is taught where it is. Its route is drawn in the world, a word stands over each point
+that matters, and a panel beside it gives the steps and the reasons. The spot shown is the one
+nearest the character (nearest the camera, in the viewer with no character out); within 150 yd,
+or the panel says which is nearest and how far.
+
+| | Full client | Viewer |
+|---|---|---|
+| all of it on and off | F11 | J |
+| the panel's page: the steps; the reasons and a line on each jump; the name alone | F12 | K |
+
+In the world:
+
+- a pale line along the ground, to run along;
+- a green ring and post where the route starts, a blue ring and post where it ends;
+- an orange ring and post where a jump is pressed (`跳1`, `J1` on an English screen), and a cyan
+  ring where it comes down (`落1`, `L1`);
+- each jump's arc in orange: the arc the mover's numbers give a jump made at the route's run
+  speed, from the take-off toward the landing. Where it ends under the landing, a fainter line
+  joins the two.
+
+The reasons page works each jump out from those numbers: how far across, how much higher, and
+whether the arc is over the landing when it gets there, under it by less than the body's cone foot
+is tall, or out of reach. In the second case the mover rides the foot up the edge. That rule is
+the first thing to compare with the game, and the page says which jumps lean on it.
+
+**Uncalibrated**, and every page says so. A route in the file goes as written by the mover's
+rules; nobody has made it in today's game because of that. The mover also gives every race one
+body, a third of a yard in radius: whether a tauren's is wider in today's game is not known here.
+
+### The jump file
+
+Jump spots are points of a real map, so none are in this project. They are kept in
+`jumps-<map>.toml` in the client's state folder (`BENILLA_HOME`;
+`D:\bg-jump-sim-build\benilla-home` as `play.ps1` sets it). The viewer reads the same file when
+`BENILLA_HOME` is set, and `bgjs/jumps-<map>.toml` beside the project otherwise.
+`BGJS_JUMPS=<file>` names another. The file is read when the map comes up and again whenever it
+changes, so a route can be mended with the game running; one that cannot be used says why on the
+panel.
+
+```toml
+version = 1
+map = 489
+source = "where the jumps were learnt from"
+
+[[jumps]]
+name = "箱子"                    # on a Chinese screen
+name_en = "The crate"           # on an English one, and in /jump's list
+video = 75                      # seconds into the source
+who = "牛头人德鲁伊 · 人形"       # whom the steps are written for
+speed = 7.0                     # the run speed the route is written for, in yards a second
+start = [10.0, 20.0, 5.0]       # world yards: x north, y west, z up
+route = [
+  { to = [10.0, 24.0, 5.0], hop = true },   # jump on getting here, toward the next point
+  { to = [10.0, 27.0, 6.5] },
+]
+steps = ["跑到箱子前", "起跳"]
+why = ["箱子比一步高，比一跳低"]
+# who_en, steps_en, why_en: the same in English
+```
+
+A file is flown against the map with no window:
+
+```powershell
+$env:WOW_DATA = "<path to the 1.12.1 client>\Data"
+$env:BGJS_JUMPS = "<the jump file>"
+cargo test -p bgjs-sim --test jumps -- --nocapture
+```
+
+Each route is run by the mover with nobody at the keys (`bgjs_move::fly`): it heads for each point
+in turn and jumps at the ones that say so. The test fails, saying where the body was, unless the
+body comes to every point at the height the file gives it and stands at the last. What it prints
+is points of a real map, to read and not to commit.
+
+`/jump` goes by the same file: the launcher writes the addon's list of spots from it each time the
+game starts.
+
 ## The viewer (no server)
 
 ```powershell
@@ -139,6 +220,8 @@ cargo run -p bgjs-sim                     # the viewer; opens Warsong Gulch (map
 | `BGJS_PICK=x,y[;x,y…]` | click the first window position and shift-click the rest, once loaded |
 | `BGJS_KEYS=M,B,F11` | press the named keys one after another, once loaded and after any `BGJS_PICK`. `W*1.5` holds a key a second and a half, `W~1.5` holds it while the keys after it are pressed, `wait*2` is two seconds of nothing |
 | `BGJS_MARKERS=<file>` | keep markers and bookmarks in this file, not `bgjs/markers-<map>.toml` |
+| `BGJS_JUMPS=<file>` | the jump tutorial's file (above), in the viewer and in the full client alike |
+| `BGJS_JUMP_KEYS=<key>,<key>` | two other keys for the tutorial: the one that shows and hides it, then the one that turns its page |
 | `BGJS_LANG=en` | the screen's text in English (it is Chinese when Windows has a Chinese font) |
 | `BGJS_CHECK=<seconds>` | run that long, print `BGJS_CHECK ok`, exit |
 | `BGJS_SHOT=<png>` | write one frame (at `BGJS_SHOT_AT` seconds, default 8) and exit |
@@ -166,6 +249,8 @@ The same list is on screen; F1 shows and hides it.
 | PageDown / PageUp | next / previous bookmark |
 | F11 | save markers and bookmarks again, after a save that failed |
 | F12 | read the marker file and the effects file again |
+| J | the jump tutorial on and off |
+| K | the tutorial's panel: the steps, the reasons, the name alone |
 | Enter | put a character where the screen's centre points; again to go back to flying |
 
 With a character out:
