@@ -7,6 +7,7 @@ pub mod camera;
 pub mod character;
 pub mod hud;
 pub mod ingame;
+pub mod jumps;
 pub mod keys;
 pub mod load;
 pub mod markers;

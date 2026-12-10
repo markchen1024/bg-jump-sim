@@ -23,6 +23,10 @@ avian3d = "0.6"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 
+[dev-dependencies]
+# The windowless world, for flying a jump's route with no window.
+bgjs-move = { path = "../bgjs-move", features = ["testkit"] }
+
 [build-dependencies]
 benilla-buildstamp = { path = "../benilla-buildstamp" }
 

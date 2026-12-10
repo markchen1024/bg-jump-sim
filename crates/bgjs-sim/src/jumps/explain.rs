@@ -1,0 +1,378 @@
+//! Why a jump goes where it goes: the arc the mover's numbers give it, how each jump of a route
+//! stands against that arc, and the words the screen puts beside a jump spot.
+
+use bgjs_move::consts::{FOOT_CONE_HEIGHT, GRAVITY, JUMP_SPEED};
+
+use super::file::Jump;
+use crate::text::t;
+
+/// How high a jump lifts the feet, in yards.
+pub fn peak() -> f32 {
+    JUMP_SPEED * JUMP_SPEED / (2.0 * GRAVITY)
+}
+
+/// How long a jump from level ground is in the air before it is back at that level, in seconds.
+pub fn airtime() -> f32 {
+    2.0 * JUMP_SPEED / GRAVITY
+}
+
+/// The feet's height above where they left the ground, `across` yards out, in a jump made at a
+/// run of `speed` yards a second. The run's speed is kept the whole way: nothing steers or slows
+/// a body in the air.
+pub fn arc_height(across: f32, speed: f32) -> f32 {
+    let t = across / speed;
+    JUMP_SPEED * t - 0.5 * GRAVITY * t * t
+}
+
+/// One jump of a route: from the point that jumps to the point after it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hop {
+    /// Its number among the route's jumps, from 1.
+    pub number: usize,
+    pub from: [f32; 3],
+    pub to: [f32; 3],
+    /// The level distance between the two.
+    pub across: f32,
+    /// How far above the take-off the landing is; negative when it is below.
+    pub rise: f32,
+    /// The arc's height above the take-off once it is `across` yards out.
+    pub arc: f32,
+}
+
+/// How a jump's landing stands against its arc.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// The arc is over the landing when it gets there.
+    Clear,
+    /// The arc is under the landing's edge by less than the body's cone foot is tall, and the
+    /// mover rides the foot up the edge. The rule is the 1.12.1 client's as benilla reads it,
+    /// and the first thing to check against the game.
+    Carried,
+    /// The arc is further under than that.
+    Short,
+}
+
+impl Hop {
+    /// How far over the landing the arc is when it gets there; negative when under.
+    pub fn spare(&self) -> f32 {
+        self.arc - self.rise
+    }
+
+    pub fn reach(&self) -> Reach {
+        let spare = self.spare();
+        if spare >= 0.0 {
+            Reach::Clear
+        } else if -spare <= FOOT_CONE_HEIGHT {
+            Reach::Carried
+        } else {
+            Reach::Short
+        }
+    }
+}
+
+/// The jumps of a route, in order.
+pub fn hops(jump: &Jump) -> Vec<Hop> {
+    jump.route
+        .windows(2)
+        .filter(|pair| pair[0].hop)
+        .enumerate()
+        .map(|(i, pair)| {
+            let (from, to) = (pair[0].to, pair[1].to);
+            let across = (to[0] - from[0]).hypot(to[1] - from[1]);
+            Hop {
+                number: i + 1,
+                from,
+                to,
+                across,
+                rise: to[2] - from[2],
+                arc: arc_height(across, jump.speed),
+            }
+        })
+        .collect()
+}
+
+/// The arc of `hop` at a run of `speed`, as `pieces + 1` points from the take-off to over (or
+/// under) the landing, in the game's yards.
+pub fn arc(hop: &Hop, speed: f32, pieces: usize) -> Vec<[f32; 3]> {
+    let pieces = pieces.max(1);
+    (0..=pieces)
+        .map(|i| {
+            let part = i as f32 / pieces as f32;
+            [
+                hop.from[0] + (hop.to[0] - hop.from[0]) * part,
+                hop.from[1] + (hop.to[1] - hop.from[1]) * part,
+                hop.from[2] + arc_height(hop.across * part, speed),
+            ]
+        })
+        .collect()
+}
+
+/// Seconds as a video shows them: `1:15`.
+pub fn clock(seconds: u32) -> String {
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// One line on one jump of a route: how far, how high, and how its arc stands against that.
+pub fn hop_line(cjk: bool, hop: &Hop) -> String {
+    let (n, across, rise) = (hop.number, hop.across, hop.rise);
+    let off = hop.spare().abs();
+    if cjk {
+        let head = format!("跳{n}：平移 {across:.1} 码，高差 {rise:+.1} 码；弧线到那里");
+        match hop.reach() {
+            Reach::Clear => format!("{head}还高 {off:.1} 码。"),
+            Reach::Carried => {
+                format!("{head}低 {off:.1} 码，靠脚下的锥面蹭上台沿：这一跳最该先实测。")
+            }
+            Reach::Short => format!("{head}低 {off:.1} 码，按规则够不到。"),
+        }
+    } else {
+        let head = format!("Jump {n}: {across:.1} yd across, {rise:+.1} yd in height; the arc is");
+        match hop.reach() {
+            Reach::Clear => format!("{head} {off:.1} yd above it there."),
+            Reach::Carried => format!(
+                "{head} {off:.1} yd below it there, and the body's cone foot rides up the edge: \
+                 the jump to try first."
+            ),
+            Reach::Short => {
+                format!("{head} {off:.1} yd below it there, out of reach by the rules.")
+            }
+        }
+    }
+}
+
+/// What the screen says beside a jump spot: which one it is and for whom, the steps, the
+/// reasons, a line on each jump of it, and that none of it is checked against the game.
+/// `away` is how far the player stands from the start; `toggle` names the key that hides it.
+pub fn panel(
+    cjk: bool,
+    jump: &Jump,
+    number: usize,
+    of: usize,
+    away: Option<f32>,
+    toggle: &str,
+) -> String {
+    let mut lines = Vec::new();
+
+    let mut title = format!(
+        "{} {number}/{of} · {}",
+        t(cjk, "跳点教程", "Jump tutorial"),
+        jump.name(cjk)
+    );
+    if let Some(at) = jump.video {
+        title += &if cjk {
+            format!("（视频 {}）", clock(at))
+        } else {
+            format!(" (video {})", clock(at))
+        };
+    }
+    lines.push(title);
+
+    let mut facts = Vec::new();
+    if !jump.who(cjk).trim().is_empty() {
+        facts.push(jump.who(cjk).to_string());
+    }
+    facts.push(if cjk {
+        format!("跑速 {:.1} 码/秒", jump.speed)
+    } else {
+        format!("run {:.1} yd/s", jump.speed)
+    });
+    if let Some(away) = away {
+        facts.push(if cjk {
+            format!("离起点 {away:.0} 码")
+        } else {
+            format!("{away:.0} yd from the start")
+        });
+    }
+    lines.push(facts.join(" · "));
+
+    if !jump.steps(cjk).is_empty() {
+        lines.push(t(cjk, "步骤", "Steps").to_string());
+        for (i, step) in jump.steps(cjk).iter().enumerate() {
+            lines.push(format!("{}. {step}", i + 1));
+        }
+    }
+    if !jump.why(cjk).is_empty() {
+        lines.push(t(cjk, "原理", "Why").to_string());
+        lines.extend(jump.why(cjk).iter().map(|why| format!("· {why}")));
+    }
+    let hops = hops(jump);
+    if !hops.is_empty() {
+        lines.push(t(cjk, "每一跳", "Each jump").to_string());
+        lines.extend(hops.iter().map(|hop| hop_line(cjk, hop)));
+    }
+
+    lines.push(
+        t(
+            cjk,
+            "未校准：路线按 1.12.1 的移动规则试飞通过，还没和现在的游戏对过。",
+            "UNCALIBRATED: the route flies by the 1.12.1 movement rules, unchecked against \
+             today's game.",
+        )
+        .to_string(),
+    );
+    lines.push(if cjk {
+        format!("{toggle} 隐藏 · /jump {number} 去起点")
+    } else {
+        format!("{toggle} hides · /jump {number} goes to the start")
+    });
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use bgjs_move::consts::RUN_SPEED;
+
+    use super::*;
+    use crate::jumps::file::tests::sample;
+
+    #[test]
+    fn a_jump_lifts_the_feet_1_64_yards_and_lasts_0_82_seconds() {
+        assert!((peak() - 1.6405).abs() < 1e-3, "{}", peak());
+        assert!((airtime() - 0.8248).abs() < 1e-3, "{}", airtime());
+        assert_eq!(arc_height(0.0, RUN_SPEED), 0.0);
+        // Back at the level it left, a run's 5.77 yd out.
+        assert!(arc_height(RUN_SPEED * airtime(), RUN_SPEED).abs() < 1e-3);
+        // Highest half way.
+        let half = RUN_SPEED * airtime() / 2.0;
+        assert!((arc_height(half, RUN_SPEED) - peak()).abs() < 1e-4);
+        assert!((arc_height(3.0, RUN_SPEED) - 1.638).abs() < 2e-3);
+        // A faster run is further out at the same height.
+        assert!(arc_height(5.0, 9.1) > arc_height(5.0, RUN_SPEED) + 0.5);
+    }
+
+    #[test]
+    fn a_route_s_jumps_are_its_points_that_jump_each_with_the_one_after() {
+        let file = sample();
+        let found = hops(&file.jumps[0]);
+        assert_eq!(found.len(), 1);
+        let hop = found[0];
+        assert_eq!(hop.number, 1);
+        assert_eq!((hop.from, hop.to), ([10.0, 24.0, 5.0], [10.0, 27.0, 6.5]));
+        assert!((hop.across - 3.0).abs() < 1e-5 && (hop.rise - 1.5).abs() < 1e-5);
+        assert!((hop.arc - arc_height(3.0, RUN_SPEED)).abs() < 1e-5);
+        assert!((hop.spare() - 0.138).abs() < 2e-3, "{}", hop.spare());
+        assert_eq!(hop.reach(), Reach::Clear);
+        assert!(hops(&file.jumps[1]).is_empty());
+    }
+
+    #[test]
+    fn a_landing_just_over_the_arc_is_carried_and_one_far_over_is_out_of_reach() {
+        let hop = |rise: f32| Hop {
+            number: 1,
+            from: [0.0; 3],
+            to: [3.0, 0.0, rise],
+            across: 3.0,
+            rise,
+            arc: arc_height(3.0, RUN_SPEED),
+        };
+        assert_eq!(hop(1.0).reach(), Reach::Clear);
+        assert_eq!(hop(1.9).reach(), Reach::Carried);
+        assert_eq!(hop(2.5).reach(), Reach::Short);
+        // A drop is over its landing all the more.
+        assert_eq!(hop(-4.0).reach(), Reach::Clear);
+    }
+
+    #[test]
+    fn the_arc_runs_from_the_take_off_to_over_the_landing() {
+        let file = sample();
+        let hop = hops(&file.jumps[0])[0];
+        let line = arc(&hop, RUN_SPEED, 8);
+        assert_eq!(line.len(), 9);
+        assert_eq!(line[0], hop.from);
+        let last = line[8];
+        assert!((last[0] - 10.0).abs() < 1e-4 && (last[1] - 27.0).abs() < 1e-4);
+        assert!((last[2] - (5.0 + hop.arc)).abs() < 1e-4);
+        // Evenly out, and never higher than a jump goes.
+        for (i, p) in line.iter().enumerate() {
+            assert!((p[1] - (24.0 + 3.0 * i as f32 / 8.0)).abs() < 1e-4);
+            assert!(p[2] <= 5.0 + peak() + 1e-4 && p[2] >= 5.0);
+        }
+    }
+
+    #[test]
+    fn seconds_read_as_a_video_shows_them() {
+        assert_eq!(clock(0), "0:00");
+        assert_eq!(clock(75), "1:15");
+        assert_eq!(clock(909), "15:09");
+    }
+
+    #[test]
+    fn a_jump_s_line_says_how_far_how_high_and_how_the_arc_stands() {
+        let hop = |rise: f32| Hop {
+            number: 2,
+            from: [0.0; 3],
+            to: [3.0, 0.0, rise],
+            across: 3.0,
+            rise,
+            arc: arc_height(3.0, RUN_SPEED),
+        };
+        let clear = hop_line(true, &hop(1.0));
+        assert!(
+            clear.starts_with("跳2：平移 3.0 码，高差 +1.0 码"),
+            "{clear}"
+        );
+        assert!(clear.contains("还高 0.6 码"), "{clear}");
+        let carried = hop_line(true, &hop(1.9));
+        assert!(
+            carried.contains("低 0.3 码") && carried.contains("先实测"),
+            "{carried}"
+        );
+        let short = hop_line(true, &hop(2.5));
+        assert!(
+            short.contains("低 0.9 码") && short.contains("够不到"),
+            "{short}"
+        );
+        let drop = hop_line(false, &hop(-4.0));
+        assert!(
+            drop.starts_with("Jump 2: 3.0 yd across, -4.0 yd in height"),
+            "{drop}"
+        );
+        assert!(drop.contains("5.6 yd above"), "{drop}");
+        assert!(hop_line(false, &hop(1.9)).contains("try first"));
+        assert!(hop_line(false, &hop(2.5)).contains("out of reach"));
+    }
+
+    #[test]
+    fn the_panel_says_which_jump_for_whom_the_steps_and_the_reasons() {
+        let file = sample();
+        let zh = panel(true, &file.jumps[0], 1, 2, Some(12.4), "F11");
+        for part in [
+            "跳点教程 1/2 · 箱子（视频 1:15）",
+            "牛头人德鲁伊 · 人形 · 跑速 7.0 码/秒 · 离起点 12 码",
+            "步骤\n1. 跑到箱子前\n2. 起跳",
+            "原理\n· 箱子比一步高，比一跳低",
+            "每一跳\n跳1：平移 3.0 码",
+            "未校准",
+            "F11 隐藏 · /jump 1 去起点",
+        ] {
+            assert!(zh.contains(part), "no {part:?} in:\n{zh}");
+        }
+        let en = panel(false, &file.jumps[0], 1, 2, None, "F11");
+        for part in [
+            "Jump tutorial 1/2 · The crate (video 1:15)",
+            "run 7.0 yd/s",
+            "Steps\n1. Run up to the crate\n2. Jump",
+            "Each jump\nJump 1: 3.0 yd across",
+            "UNCALIBRATED",
+            "F11 hides · /jump 1 goes to the start",
+        ] {
+            assert!(en.contains(part), "no {part:?} in:\n{en}");
+        }
+        assert!(
+            !en.contains("from the start"),
+            "nobody to measure from:\n{en}"
+        );
+    }
+
+    #[test]
+    fn a_jump_with_no_words_gets_no_empty_headings() {
+        let file = sample();
+        let bare = panel(true, &file.jumps[1], 2, 2, Some(0.4), "J");
+        assert!(bare.starts_with("跳点教程 2/2 · 第二个\n"), "{bare}");
+        assert!(bare.contains("跑速 9.1 码/秒 · 离起点 0 码"), "{bare}");
+        for heading in ["步骤", "原理", "每一跳", "视频"] {
+            assert!(!bare.contains(heading), "{heading} in:\n{bare}");
+        }
+        assert!(bare.contains("J 隐藏 · /jump 2 去起点"), "{bare}");
+    }
+}
