@@ -9,6 +9,7 @@ pub mod body;
 pub mod consts;
 pub mod drive;
 pub mod mover;
+pub mod route;
 pub mod world;
 
 #[cfg(any(test, feature = "testkit"))]
@@ -17,4 +18,5 @@ pub mod testkit;
 pub use body::{Body, Intent, Outcome};
 pub use drive::{intent, pilot_step, turned, Controls, Pilot, Speeds};
 pub use mover::{body_shape, fall_step, step};
+pub use route::{fly, Flown, Leg, Route};
 pub use world::{colliders, exclude_engine_colliders, meshes, spawn_colliders, SetCollider};
