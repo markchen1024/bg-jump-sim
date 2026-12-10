@@ -88,6 +88,16 @@ out=$("$harness" "$here" --probe BgJumpSim \
     --eval 'LINES = ""; TARGETED = 0; BgJumpSim.Spot(); return "asked by name"' \
     --tick 1 \
     --eval 'return "by name " .. tostring(LINES == ".gps " .. UnitName("player")) .. " " .. TARGETED' \
+    --eval 'return "jump command " .. type(SlashCmdList.BGJSJUMP) .. ", " .. table.getn(BgJumpSim.JUMPS) .. " shipped"' \
+    --eval 'LINES = ""; UnitExists = function() return false end; BgJumpSim.Jump("1"); return "no list"' \
+    --tick 1 \
+    --eval 'return "nowhere to go [" .. LINES .. "]"' \
+    --eval 'BgJumpSim.JUMPS = { { name = "The crate", go = ".go xyz 10.00 20.00 5.50" }, { name = "jump 2", go = ".go xyz 0.00 0.00 0.50" } }; BgJumpSim.Jump(""); BgJumpSim.Jump("7"); BgJumpSim.Jump("2"); return "asked for the second"' \
+    --tick 1 --tick 1 \
+    --eval 'local lines = LINES; LINES = ""; return "jumped [" .. lines .. "]"' \
+    --eval 'GetBattlefieldStatus = function() return "none", "", 0 end; BgJumpSim.Jump("1"); return "asked outside"' \
+    --tick 1 --tick 1 \
+    --eval 'return "outside [" .. LINES .. "]"' \
     2>&1) || { echo "$out"; echo "CHECK: the harness failed"; exit 1; }
 
 echo "$out"
@@ -151,6 +161,14 @@ want '= sent anyway [.cooldown clear]'
 want '= by name true 0'
 # Nothing is watched and cleared behind the player's back: rocket boots on cooldown stay so.
 want '= nothing watched []'
+# /jump is there, and the copy of the list the addon ships has nothing in it: with no list it
+# goes nowhere.
+want '= jump command function, 0 shipped'
+want '= nowhere to go []'
+# /jump with nothing lists the spots, and with a number that is none of them says so: neither
+# sends anything. With a spot's number it sends that spot's own command, inside a match only.
+want '= jumped [.go xyz 0.00 0.00 0.50]'
+want '= outside []'
 if printf '%s\n' "$out" | grep -q 'ERROR\|RAISED\|SYNTAX'; then
     echo "CHECK: the addon raised"
     fail=1

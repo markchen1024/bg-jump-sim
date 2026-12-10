@@ -63,6 +63,13 @@ pub fn jump_path(named: Option<OsString>, dir: Option<&Path>, map: u32) -> Optio
     }
 }
 
+/// The jump file for `map` as it is on disk now, looked for as [`jump_path`] says: none when
+/// there is none, when it is another map's, and when it cannot be used.
+pub fn on_disk(dir: Option<&Path>, map: u32) -> Option<JumpFile> {
+    let path = jump_path(std::env::var_os("BGJS_JUMPS"), dir, map)?;
+    read_for(&std::fs::read_to_string(path).ok()?, map).ok()?
+}
+
 fn gap(a: [f32; 3], b: [f32; 3]) -> f32 {
     Vec3::from(a).distance(Vec3::from(b))
 }

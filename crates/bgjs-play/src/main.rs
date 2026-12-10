@@ -21,7 +21,10 @@ fn main() -> AppExit {
         // The addon goes where the client finds addons, before it looks for them. A run with
         // no state folder (a capture) has nowhere to put one and goes without.
         if let Some(home) = benilla_app::config_dir() {
-            if let Err(e) = bgjs_sim::addon::install(&home.join("AddOns")) {
+            // `/jump` goes to the jump spots of Warsong Gulch, as the jump file has them now.
+            let jumps = bgjs_sim::jumps::show::on_disk(Some(&home), bgjs_sim::camera::WARSONG_MAP);
+            let jumps = bgjs_sim::addon::jumps_lua(jumps.as_ref());
+            if let Err(e) = bgjs_sim::addon::install(&home.join("AddOns"), &jumps) {
                 eprintln!("bgjs-play: the BgJumpSim addon was not written ({e})");
             }
         }

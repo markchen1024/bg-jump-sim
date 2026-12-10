@@ -11,6 +11,7 @@
 --   /mid    to the middle of the field    (these three inside the match only)
 --   /hbase  to the Horde flag room
 --   /abase  to the Alliance flag room
+--   /jump   the jump spots of the tutorial, listed; `/jump 2` goes to where the second starts
 --
 -- A match is started as soon as the character stands on a battleground, and the server's own
 -- switch for it keeps the character free of cooldowns: this is for trying one jump many times.
@@ -52,6 +53,10 @@ BgJumpSim.PLACES = {
     hbase = ".go xyz 916.02 1434.40 346.91",
     abase = ".go xyz 1540.42 1481.32 353.33",
 }
+
+-- The jump spots of the tutorial, each with its name and the `.go xyz` to where it starts.
+-- `Jumps.lua`, which the launcher writes from the jump file when the game starts, fills this.
+BgJumpSim.JUMPS = {}
 
 -- What the realm says when the solo-match lever goes on and off, in English and in German:
 -- it answers in the language of the client's game data.
@@ -246,6 +251,34 @@ local function go(place)
     end
 end
 
+-- With no number, the spots are listed; with one, the character goes to that spot's start.
+function BgJumpSim.Jump(text)
+    local jumps = BgJumpSim.JUMPS
+    local count = table.getn(jumps)
+    if count == 0 then
+        say("no jump spots: the launcher found no jump file for this battleground.")
+        return
+    end
+    local n = tonumber(text or "")
+    if not n then
+        for i = 1, count do
+            say("/jump " .. i .. "  -  " .. jumps[i].name)
+        end
+        return
+    end
+    local jump = jumps[n]
+    if not jump then
+        say("no jump " .. n .. ": there are " .. count .. ".")
+        return
+    end
+    if not inside() then
+        say("that works inside the match only. /wsg first.")
+        return
+    end
+    command(jump.go)
+    say("at the start of jump " .. n .. ": " .. jump.name)
+end
+
 local function on_system(text)
     if not text then
         return
@@ -410,7 +443,7 @@ frame:SetScript("OnEvent", function()
         on_arrival()
         if not BgJumpSim.greeted then
             BgJumpSim.greeted = true
-            say("/wsg into Warsong Gulch alone  -  /kit boots and parachute  -  /cd cooldowns  -  /spot and /back  -  /mid /hbase /abase")
+            say("/wsg into Warsong Gulch alone  -  /kit boots and parachute  -  /cd cooldowns  -  /spot and /back  -  /mid /hbase /abase  -  /jump the jump spots")
         end
     end
 end)
@@ -449,3 +482,5 @@ SLASH_BGJSHBASE1 = "/hbase"
 SlashCmdList["BGJSHBASE"] = go("hbase")
 SLASH_BGJSABASE1 = "/abase"
 SlashCmdList["BGJSABASE"] = go("abase")
+SLASH_BGJSJUMP1 = "/jump"
+SlashCmdList["BGJSJUMP"] = BgJumpSim.Jump
