@@ -1,0 +1,16 @@
+[package]
+name = "bgjs-today"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "bg-jump-sim: writes what a map's collision needs out of today's client's storage, into a folder the simulator reads"
+publish = false
+
+# A package of its own, outside the client's workspace, with a lock file of its own: the crate
+# that reads today's storage brings an HTTP stack with it, and the client is played with no
+# network but its own server. Nothing here is built into the client.
+[workspace]
+
+[dependencies]
+anyhow = "1.0.102"
+casc-lib = "0.2.3"
