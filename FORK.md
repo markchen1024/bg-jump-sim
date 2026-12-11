@@ -95,6 +95,16 @@ The addon does four things unasked, because this is for trying one jump many tim
 | F11 | the jump tutorial on and off |
 | F12 | the tutorial's panel: the steps, the reasons, the name alone |
 
+**Played over a remote desktop.** A remote desktop, a tablet or a touch screen gives Windows
+the pointer as places on the screen, not as a mouse's steps, and the window library the game
+is built on hands those places on as steps (winit 0.30: its test for a relative report is one
+that every report passes). The game then took each for a step of tens of thousands of pixels:
+the first drag threw the camera straight overhead, spun it, and held it there. The launcher
+gives the game the steps between the places instead (`crates/bgjs-sim/src/pointing.rs`), so
+both mouse buttons turn the view. A place is told from a step by its size, the library not
+saying which is which. A remote pointer stops at the edge of the remote view: to turn
+further, let go and drag again, or use the remote desktop's relative mouse mode if it has one.
+
 **Uncalibrated.** The jump rules are benilla's rewrite of 1.12.1's and the server is 1.12.1's.
 Neither has been checked against the game as it is played today, and the top of the screen says so.
 In this client the character is stopped by benilla's own colliders, while the overlay draws the

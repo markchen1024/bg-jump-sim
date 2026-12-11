@@ -3,9 +3,12 @@
 //! untouched: it logs in to a 1.12.1 server and plays there.
 
 use benilla_app::{AppExit, BuildId, Interact, Objects};
+use bevy::input::mouse::MouseMotion;
 use bevy::prelude::*;
+use bevy::window::{Monitor, PrimaryMonitor, PrimaryWindow};
 use bgjs_sim::jumps::{JumpsPlugin, Standing};
 use bgjs_sim::master::Selected;
+use bgjs_sim::pointing::Pointing;
 
 fn main() -> AppExit {
     let build = BuildId {
@@ -36,6 +39,10 @@ fn main() -> AppExit {
                 page: KeyCode::F12,
                 in_game: true,
             })
+            .add_systems(
+                PreUpdate,
+                steps_of_the_pointer.before(bevy::input::InputSystems),
+            )
             .add_systems(
                 Update,
                 (stand_with_the_player, right_click_the_battlemaster),
@@ -79,5 +86,35 @@ fn right_click_the_battlemaster(
     if let Some(entity) = master.and_then(|guid| objects.entity(guid)) {
         info!("bgjs: the selected battlemaster is right-clicked for the addon");
         clicks.write(Interact(entity));
+    }
+}
+
+/// A pointer that reaches the game as places on the screen, as a remote desktop's or a tablet's
+/// does, is given its steps back before the game reads the mouse: the rule is
+/// `bgjs_sim::pointing`. Left as they come, each place turns the camera by a screen or more.
+/// The places are taken to be of the main screen, which is where the game's window is.
+fn steps_of_the_pointer(
+    time: Res<Time<Real>>,
+    mut reports: MessageMutator<MouseMotion>,
+    monitors: Query<&Monitor, With<PrimaryMonitor>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut pointing: Local<Pointing>,
+    mut told: Local<bool>,
+) {
+    let screen = monitors
+        .single()
+        .map(|screen| UVec2::new(screen.physical_width, screen.physical_height))
+        .or_else(|_| windows.single().map(Window::physical_size));
+    let Ok(screen) = screen else {
+        return;
+    };
+    let now = time.elapsed_secs();
+    for report in reports.read() {
+        let step = pointing.step(now, report.delta, screen.as_vec2());
+        if step != report.delta && !*told {
+            *told = true;
+            info!("bgjs: the mouse arrives as places on the screen, not as steps (a remote desktop, a tablet): the game is given the steps between them");
+        }
+        report.delta = step;
     }
 }

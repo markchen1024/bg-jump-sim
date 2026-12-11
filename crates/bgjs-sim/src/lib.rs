@@ -14,6 +14,7 @@ pub mod markers;
 pub mod master;
 pub mod overlay;
 pub mod pick;
+pub mod pointing;
 pub mod style;
 pub mod text;
 
