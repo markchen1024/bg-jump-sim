@@ -27,6 +27,15 @@ pub struct LoadStats {
     pub malformed_bsp: u32,
     /// Faces dropped for a coordinate that is not a finite number.
     pub non_finite_dropped: u32,
+    /// Terrain cells whose ground in the archives is not the ground of today's client: a
+    /// height, a hole or the flag that forbids walking differs. The set holds the archives'.
+    pub ground_unlike: u32,
+    /// Terrain tiles whose ground could not be held against today's client, for want of the
+    /// tile's own file in the folder.
+    pub ground_unchecked: u32,
+    /// Placements of today's client passed over: ones that name their model some other way
+    /// than by file id, and buildings placed at another size than their own.
+    pub placements_passed_over: u32,
     /// Files the archives do not hold.
     pub missing: Vec<String>,
     /// Files that were read and could not be parsed: `path: reason`.
@@ -66,6 +75,9 @@ pub struct CollisionSet {
     pub stats: LoadStats,
     /// `None` when the set holds the whole map.
     pub part: Option<Part>,
+    /// Whose buildings and props these are when they are not the archives' own: what the folder
+    /// of today's files they were read from says it was written from ([`crate::today`]).
+    pub objects_of: Option<String>,
 }
 
 impl CollisionSet {

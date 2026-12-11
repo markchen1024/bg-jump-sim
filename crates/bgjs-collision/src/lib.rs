@@ -16,6 +16,7 @@ pub mod wmo;
 pub mod m2;
 pub mod map;
 pub mod set;
+pub mod today;
 
 pub use map::{map_dir, place, Scope, WHOLE_MAP_TILE_LIMIT};
 pub use set::{CollisionSet, LoadStats, Part};

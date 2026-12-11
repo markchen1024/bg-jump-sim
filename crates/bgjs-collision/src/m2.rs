@@ -2,6 +2,11 @@
 //!
 //! That the mover takes a prop's faces from this hull is benilla-re's reading of the client and
 //! is not confirmed, so every face from here is marked inferred by the caller.
+//!
+//! A model of today's client is read too, for a map taken from that client's files
+//! ([`crate::today`]): the same hull, in a header laid out a little differently.
+
+use anyhow::{bail, ensure};
 
 use crate::face::Tri;
 
@@ -36,8 +41,68 @@ fn skin_profiles(bytes: &[u8]) -> Option<u32> {
     Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
+/// The first header version without the three arrays 1.12's has ahead of the hull (the playable
+/// animation lookup, the views and the texture flipbooks): the hull moves from `+0xec` to `+0xd8`.
+const VERSION_OF_TODAYS_HEADER: u32 = 264;
+
+fn u32_at(bytes: &[u8], at: usize) -> anyhow::Result<u32> {
+    let Some(b) = bytes.get(at..at + 4) else {
+        bail!("the model ends before byte {at}");
+    };
+    Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// The body of a model that today's client wraps in an `MD21` chunk; any other bytes as they are.
+fn body(bytes: &[u8]) -> anyhow::Result<&[u8]> {
+    if bytes.get(0..4) != Some(b"MD21") {
+        return Ok(bytes);
+    }
+    let size = u32_at(bytes, 4)? as usize;
+    bytes
+        .get(8..8 + size)
+        .ok_or_else(|| anyhow::anyhow!("the model's MD21 chunk runs past the end of the file"))
+}
+
+/// The hull of a body of version [`VERSION_OF_TODAYS_HEADER`] or later. Its skin profiles are in
+/// files of their own, so it counts as drawn when its header names one.
+fn hull_of_today(body: &[u8]) -> anyhow::Result<Option<Hull>> {
+    let (n_indices, indices) = (u32_at(body, 0xd8)? as usize, u32_at(body, 0xdc)? as usize);
+    let (n_corners, corners) = (u32_at(body, 0xe0)? as usize, u32_at(body, 0xe4)? as usize);
+    if n_indices < 3 || n_corners == 0 {
+        return Ok(None);
+    }
+    ensure!(
+        indices + n_indices * 2 <= body.len() && corners + n_corners * 12 <= body.len(),
+        "the model's hull lies outside it"
+    );
+    let f32_at =
+        |at: usize| f32::from_le_bytes([body[at], body[at + 1], body[at + 2], body[at + 3]]);
+    let corner = |i: usize| -> anyhow::Result<[f32; 3]> {
+        let index = u16::from_le_bytes([body[indices + i * 2], body[indices + i * 2 + 1]]) as usize;
+        ensure!(
+            index < n_corners,
+            "the model's hull names corner {index} of {n_corners}"
+        );
+        let at = corners + index * 12;
+        Ok([f32_at(at), f32_at(at + 4), f32_at(at + 8)])
+    };
+    let tris = (0..n_indices / 3)
+        .map(|t| Ok([corner(t * 3)?, corner(t * 3 + 1)?, corner(t * 3 + 2)?]))
+        .collect::<anyhow::Result<Vec<Tri>>>()?;
+    let drawn = if u32_at(body, 0x44)? == 0 {
+        Drawn::No
+    } else {
+        Drawn::Yes
+    };
+    Ok(Some(Hull { tris, drawn }))
+}
+
 /// The hull of a model file, or `None` when the model has none and so collides with nothing.
 pub fn m2_hull(bytes: &[u8]) -> anyhow::Result<Option<Hull>> {
+    let bytes = body(bytes)?;
+    if bytes.get(0..4) == Some(b"MD20") && u32_at(bytes, 4)? >= VERSION_OF_TODAYS_HEADER {
+        return hull_of_today(bytes);
+    }
     let mesh = benilla_formats::parse_m2_collision_hull(bytes)?;
     if mesh.is_empty() {
         return Ok(None);
@@ -144,6 +209,29 @@ pub(crate) mod testkit {
         with_a_skin(0)
     }
 
+    /// A model as today's client keeps it: an `MD21` chunk around a body of version 272, whose
+    /// header has the hull at `+0xd8`, with `skins` skin profiles named (their triangles are in
+    /// files of their own).
+    pub(crate) fn of_today(skins: u32) -> Vec<u8> {
+        let mut body = vec![0u8; 0x130];
+        body[0..4].copy_from_slice(b"MD20");
+        body[4..8].copy_from_slice(&272u32.to_le_bytes());
+        body[0x44..0x48].copy_from_slice(&skins.to_le_bytes());
+        let corners = body.len();
+        body.extend(HULL.iter().flatten().flat_map(|c| c.to_le_bytes()));
+        set_arr(&mut body, 0xe0, 3, corners);
+        let triangles = u16s(&mut body, &[0, 1, 2]);
+        set_arr(&mut body, 0xd8, 3, triangles);
+        let mut b = b"MD21".to_vec();
+        b.extend((body.len() as u32).to_le_bytes());
+        b.extend(body);
+        // A chunk after the body, as the files have.
+        b.extend(b"SFID");
+        b.extend(4u32.to_le_bytes());
+        b.extend(7u32.to_le_bytes());
+        b
+    }
+
     /// A model with a hull whose skin profile lies past the end of the file.
     pub(crate) fn hull_and_an_unreadable_skin() -> Vec<u8> {
         let mut b = hull_only();
@@ -198,6 +286,34 @@ mod tests {
             matches!(&drawn, Drawn::Unread(why) if !why.is_empty()),
             "{drawn:?}"
         );
+    }
+
+    #[test]
+    fn a_model_of_todays_client_gives_its_hull() {
+        assert_eq!(hull_of(&testkit::of_today(1)).drawn, Drawn::Yes);
+        // With no skin profile named it draws nothing, as in 1.12.
+        assert_eq!(hull_of(&testkit::of_today(0)).drawn, Drawn::No);
+    }
+
+    #[test]
+    fn a_model_of_todays_client_with_no_hull_has_none() {
+        let mut bytes = testkit::of_today(1);
+        // The triangle count, in the body eight bytes in.
+        bytes[8 + 0xd8..8 + 0xdc].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(m2_hull(&bytes).unwrap(), None);
+    }
+
+    #[test]
+    fn a_model_of_todays_client_whose_hull_lies_outside_it_is_an_error() {
+        let mut bytes = testkit::of_today(1);
+        bytes[8 + 0xdc..8 + 0xe0].copy_from_slice(&0x00ff_ffffu32.to_le_bytes());
+        assert!(m2_hull(&bytes).is_err());
+        let mut bytes = testkit::of_today(1);
+        // A corner numbered past the corners there are.
+        let at = bytes.len() - 12 - 6;
+        bytes[at..at + 2].copy_from_slice(&9u16.to_le_bytes());
+        assert!(m2_hull(&bytes).is_err());
+        assert!(m2_hull(&testkit::of_today(1)[..0x60]).is_err());
     }
 
     #[test]

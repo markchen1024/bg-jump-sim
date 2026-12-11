@@ -15,6 +15,7 @@ use crate::face::{Confidence, FaceClass, Source, SourceKind};
 use crate::m2::{m2_hull, m2_path, Drawn, Hull};
 use crate::set::{CollisionSet, LoadStats, Part};
 use crate::terrain::{chunk_triangles, fence_triangles};
+use crate::today::{self, Folder};
 use crate::wmo::group_faces;
 
 /// The most tiles a whole-map load takes. A battleground is a handful; a continent is hundreds.
@@ -126,9 +127,15 @@ pub(crate) enum Fetched {
     Failed(String),
 }
 
-/// Where model files come from: the archives, or a test's shelf.
+/// Where model files come from: the archives, a folder of today's files, or a test's shelf.
 pub(crate) trait Files {
     fn fetch(&mut self, path: &str) -> Fetched;
+
+    /// The path of the file with this file id, where files are known by one
+    /// ([`crate::today`]). The archives know none.
+    fn path_of(&self, _id: u32) -> Option<String> {
+        None
+    }
 }
 
 impl Files for Chain {
@@ -277,6 +284,8 @@ impl Assembly {
             );
         }
 
+        // Today's buildings name a prop of their own by file id, where 1.12's give its name.
+        let ids = today::inner_model_ids(&root_bytes);
         // Set 0 always shows; the placement names one more.
         let mut active = vec![0usize];
         if w.doodad_set != 0 {
@@ -290,14 +299,22 @@ impl Assembly {
                 let Some(d) = root.doodads().get(di as usize) else {
                     break;
                 };
-                if d.model.is_empty() {
+                let model = if !d.model.is_empty() {
+                    d.model.clone()
+                } else if let Some(id) = ids.get(di as usize).copied().flatten() {
+                    let Some(path) = files.path_of(id) else {
+                        note_outcome(&mut self.set.stats, &format!("file id {id}"), Ok(false));
+                        continue;
+                    };
+                    path
+                } else {
                     continue;
-                }
+                };
                 let prop =
                     world.mul_transform(wmo_doodad_local(d.position, d.orientation, d.scale));
                 let source = Source {
                     kind: SourceKind::WmoDoodad,
-                    model: m2_path(&d.model),
+                    model: m2_path(&model),
                     unique_id: w.unique_id,
                     tile,
                     part: di,
@@ -307,6 +324,43 @@ impl Assembly {
                 }
             }
         }
+    }
+
+    /// The buildings and props a tile of today's client places: its own file of placements,
+    /// out of a folder of today's files ([`crate::today`]).
+    pub(crate) fn add_tile_of_today(&mut self, files: &mut dyn Files, tile: (u32, u32)) {
+        let Some(bytes) = self.fetch(files, &Folder::tile_path(tile.0, tile.1)) else {
+            return;
+        };
+        let placed = today::placed(&bytes, |id| files.path_of(id));
+        for id in &placed.unknown {
+            note_outcome(&mut self.set.stats, &format!("file id {id}"), Ok(false));
+        }
+        self.set.stats.placements_passed_over += placed.passed_over;
+        for w in &placed.wmos {
+            self.add_wmo(files, w, tile);
+        }
+        for d in &placed.doodads {
+            self.add_map_doodad(files, d, tile);
+        }
+    }
+
+    /// Holds a tile's ground as the archives have it against the tile's own file of today's
+    /// client, and counts the cells that are not the same. The set keeps the archives' ground.
+    pub(crate) fn check_ground(
+        &mut self,
+        files: &mut dyn Files,
+        tile: (u32, u32),
+        cells: impl Iterator<Item = today::Ground>,
+    ) {
+        let Some(bytes) = self.fetch(files, &Folder::ground_path(tile.0, tile.1)) else {
+            self.set.stats.ground_unchecked += 1;
+            return;
+        };
+        let theirs = today::ground(&bytes);
+        self.set.stats.ground_unlike += cells
+            .filter(|cell| today::ground_unlike(&theirs, cell))
+            .count() as u32;
     }
 
     /// One prop placed on the map.
@@ -373,6 +427,18 @@ impl Assembly {
 impl CollisionSet {
     /// Gathers a map's collision faces from the archives.
     pub fn load(chain: &mut Chain, map_dir: &str, scope: Scope) -> anyhow::Result<CollisionSet> {
+        Self::load_with(chain, map_dir, scope, None)
+    }
+
+    /// [`Self::load`], with the buildings and props of today's client in place of the archives'
+    /// where a folder of its files is given ([`crate::today`]). The ground is the archives'
+    /// either way.
+    pub fn load_with(
+        chain: &mut Chain,
+        map_dir: &str,
+        scope: Scope,
+        mut today: Option<&mut Folder>,
+    ) -> anyhow::Result<CollisionSet> {
         let index = MapTiles::load(chain, map_dir)
             .with_context(|| format!("reading the tile index of map {map_dir}"))?;
         // Radius 64 from anywhere covers the whole 64 × 64 grid.
@@ -388,6 +454,7 @@ impl CollisionSet {
 
         let mut assembly = Assembly::new(map_dir);
         assembly.set.part = part;
+        assembly.set.objects_of = today.as_ref().map(|folder| folder.note.clone());
         for (tx, ty) in tiles {
             let tile = match load_tile_mesh(chain, map_dir, tx, ty) {
                 Ok(tile) => tile,
@@ -407,6 +474,17 @@ impl CollisionSet {
                     c.index_x,
                     c.index_y,
                 );
+            }
+            if let Some(folder) = today.as_deref_mut() {
+                let cells = tile.chunks.iter().map(|c| today::Ground {
+                    index: (c.index_x, c.index_y),
+                    heights: c.positions.iter().map(|p| p[2]).collect(),
+                    holes: today::holes_wide(c.holes),
+                    impassable: c.impassable,
+                });
+                assembly.check_ground(folder, (tx, ty), cells);
+                assembly.add_tile_of_today(folder, (tx, ty));
+                continue;
             }
             for w in &tile.wmos {
                 assembly.add_wmo(chain, w, (tx, ty));
@@ -433,9 +511,9 @@ mod tests {
     use crate::face::{normal, FaceClass, SourceKind, Tri};
     use crate::set::LoadStats;
 
-    /// Files held in memory, by path.
+    /// Files held in memory, by path, and the paths some of them have by file id.
     #[derive(Default)]
-    struct Shelf(HashMap<String, Vec<u8>>);
+    struct Shelf(HashMap<String, Vec<u8>>, HashMap<u32, String>);
 
     impl Files for Shelf {
         fn fetch(&mut self, path: &str) -> Fetched {
@@ -444,6 +522,152 @@ mod tests {
                 None => Fetched::Missing,
             }
         }
+
+        fn path_of(&self, id: u32) -> Option<String> {
+            self.1.get(&id).cloned()
+        }
+    }
+
+    /// A shelf of today's files: a hut of one group that has two props of its own by file id,
+    /// one of them not on the shelf, and a tile that places the hut and a crate.
+    fn shelf_of_today() -> Shelf {
+        use crate::m2::testkit as model;
+        use crate::today::testkit::{building as placed_building, chunk, doodad, inner, set};
+        let mut root = fake_root(1);
+        root.extend(chunk(b"MODS", &set(0, 2)));
+        root.extend(chunk(
+            b"MODI",
+            &[500u32.to_le_bytes(), 501u32.to_le_bytes()].concat(),
+        ));
+        root.extend(chunk(
+            b"MODD",
+            &[inner(1, [0.0; 3]), inner(0, [0.0; 3])].concat(),
+        ));
+        let mut tile = chunk(b"MVER", &18u32.to_le_bytes());
+        tile.extend(chunk(
+            b"MDDF",
+            &[
+                doodad(501, 9, [16000.0, 340.0, 15500.0], [0.0; 3], 1024, 0x40),
+                doodad(777, 10, [0.0; 3], [0.0; 3], 1024, 0x40),
+                doodad(0, 11, [0.0; 3], [0.0; 3], 1024, 0),
+            ]
+            .concat(),
+        ));
+        tile.extend(chunk(
+            b"MODF",
+            &placed_building(200, 77, [16100.0, 350.0, 15600.0], [0.0; 3], 0x8, 1024),
+        ));
+        let mut shelf = Shelf::default();
+        for (path, bytes) in [
+            ("wmo/hut.wmo", root),
+            ("wmo/hut_000.wmo", two_face_group()),
+            ("props/crate.m2", model::of_today(1)),
+            ("tiles/31_30_obj0.adt", tile),
+        ] {
+            shelf.0.insert(path.into(), bytes);
+        }
+        shelf.1.insert(501, "props/crate.m2".into());
+        shelf.1.insert(200, "wmo/hut.wmo".into());
+        shelf
+    }
+
+    #[test]
+    fn a_building_of_today_brings_the_props_it_names_by_file_id() {
+        let mut shelf = shelf_of_today();
+        let mut a = Assembly::new("Test");
+        let hut = WmoInstance {
+            model: "wmo/hut.wmo".into(),
+            ..building(5, [1000.0, 500.0, 300.0])
+        };
+        a.add_wmo(&mut shelf, &hut, (31, 30));
+        assert_eq!((a.set.stats.wmo_groups, a.set.stats.wmo_doodads), (1, 1));
+        let prop = a
+            .set
+            .sources
+            .iter()
+            .find(|s| s.kind == SourceKind::WmoDoodad)
+            .unwrap();
+        assert_eq!((prop.model.as_str(), prop.part), ("props/crate.m2", 0));
+        // The prop whose file id has no file is named, and the building still stands.
+        assert_eq!(a.set.stats.missing, vec!["file id 500"]);
+    }
+
+    #[test]
+    fn a_tile_of_today_places_what_its_own_file_places() {
+        let mut shelf = shelf_of_today();
+        let mut a = Assembly::new("Test");
+        a.add_tile_of_today(&mut shelf, (31, 30));
+        let s = &a.set;
+        assert_eq!(
+            (
+                s.stats.wmo_instances,
+                s.stats.wmo_groups,
+                s.stats.wmo_doodads,
+                s.stats.map_doodads
+            ),
+            (1, 1, 1, 1)
+        );
+        // The crate on the map stands where the file puts it.
+        let on_map = s
+            .sources
+            .iter()
+            .position(|src| src.kind == SourceKind::MapDoodad)
+            .unwrap();
+        let face = s.faces.iter().find(|f| f.source == on_map as u32).unwrap();
+        let want = [
+            benilla_formats::MAP_CENTER - 15500.0,
+            benilla_formats::MAP_CENTER - 16000.0,
+            340.0,
+        ];
+        assert!(
+            face.v
+                .iter()
+                .all(|v| (0..3).all(|k| (v[k] - want[k]).abs() < 2.0)),
+            "{:?}",
+            face.v
+        );
+        // What could not be placed is said: two file ids with no file, and one placement that
+        // names its model the old way.
+        let mut missing = s.stats.missing.clone();
+        missing.sort();
+        assert_eq!(missing, vec!["file id 500", "file id 777"]);
+        assert_eq!(s.stats.placements_passed_over, 1);
+
+        // The ground of the archives is held against the tile's own file.
+        use crate::today::testkit::chunk;
+        let mut cell = vec![0u8; 0x80];
+        cell[4] = 3;
+        cell[0x70..0x74].copy_from_slice(&300.0f32.to_le_bytes());
+        cell.extend(chunk(b"MCVT", &[0u8; 145 * 4]));
+        shelf
+            .0
+            .insert("tiles/31_30.adt".into(), chunk(b"MCNK", &cell));
+        let ours = |z: f32, x: u32| crate::today::Ground {
+            index: (x, 0),
+            heights: vec![z; 145],
+            holes: 0,
+            impassable: false,
+        };
+        a.check_ground(
+            &mut shelf,
+            (31, 30),
+            [ours(300.0, 3), ours(300.5, 3), ours(300.0, 4)].into_iter(),
+        );
+        assert_eq!(
+            (a.set.stats.ground_unlike, a.set.stats.ground_unchecked),
+            (2, 0)
+        );
+        a.check_ground(&mut shelf, (9, 9), [ours(300.0, 3)].into_iter());
+        assert_eq!(
+            (a.set.stats.ground_unlike, a.set.stats.ground_unchecked),
+            (2, 1)
+        );
+
+        // A tile with no file of placements is named and places nothing.
+        let mut a = Assembly::new("Test");
+        a.add_tile_of_today(&mut shelf, (1, 2));
+        assert_eq!(a.set.stats.missing, vec!["tiles/1_2_obj0.adt"]);
+        assert!(a.set.faces.is_empty());
     }
 
     /// A WMO root naming `n_groups` group files and no props.
