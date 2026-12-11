@@ -1,13 +1,15 @@
 //! A jump file flown against the real map: every route of it must go as written by the mover's
 //! rules, and every route it gives as only marked (`flies = false`) must not, so that the mark
 //! comes off the day the rules fly it. It needs a 1.12.1 `Data` folder and `BGJS_JUMPS=<file>`,
-//! and is skipped without either. What it prints is points of a real map: read it, never
-//! commit it.
+//! and is skipped without either. The routes are judged on the 1.12.1 buildings and props, the
+//! ones a body meets in the full client. With `BGJS_TODAY` each is flown on today's client's
+//! as well, and what came of it is printed and decides nothing. What it prints is points of a
+//! real map: read it, never commit it.
 
 use std::time::Duration;
 
 use bgjs_collision::{CollisionSet, Scope};
-use bgjs_move::{body_shape, colliders, fly, spawn_colliders, testkit};
+use bgjs_move::{body_shape, colliders, fly, spawn_colliders, testkit, Flown};
 use bgjs_sim::jumps::explain::hops;
 use bgjs_sim::jumps::file::{judge, map_of, read, Jump};
 
@@ -31,6 +33,34 @@ fn bounds(jump: &Jump) -> [f32; 4] {
     [b[0] - MARGIN, b[1] + MARGIN, b[2] - MARGIN, b[3] + MARGIN]
 }
 
+/// The jump's route flown in a world of the set's faces near it alone: the whole map's take
+/// seconds to sort.
+fn flown_on(set: &CollisionSet, jump: &Jump) -> Flown {
+    let b = bounds(jump);
+    let mut near = set.clone();
+    near.faces.retain(|f| {
+        f.v.iter()
+            .any(|p| p[0] >= b[0] && p[0] <= b[1] && p[1] >= b[2] && p[1] <= b[3])
+    });
+    let mut app = testkit::empty_world();
+    let built = colliders(&near);
+    let mut commands = app.world_mut().commands();
+    spawn_colliders(&mut commands, built);
+    app.world_mut().flush();
+    app.update();
+
+    let route = jump.route();
+    testkit::run(&mut app, move |world| {
+        fly(
+            &route,
+            world,
+            &body_shape(),
+            Duration::from_secs_f32(1.0 / 60.0),
+            LIMIT,
+        )
+    })
+}
+
 #[test]
 fn every_jump_of_the_file_flies_as_written() {
     let Some(path) = std::env::var_os("BGJS_JUMPS") else {
@@ -45,34 +75,30 @@ fn every_jump_of_the_file_flies_as_written() {
     let mut chain = benilla_formats::open_chain(&data).unwrap();
     let dir = bgjs_collision::map_dir(&mut chain, map).unwrap();
     let set = CollisionSet::load(&mut chain, &dir, Scope::WholeMap).unwrap();
+    let mut today = bgjs_sim::load::today_folder().and_then(|kept| {
+        bgjs_collision::today::Folder::of_map(&kept, &dir).expect("the folder of today's files")
+    });
+    let todays = today.as_mut().map(|folder| {
+        CollisionSet::load_with(&mut chain, &dir, Scope::WholeMap, Some(folder)).unwrap()
+    });
 
     let mut failed = Vec::new();
     for (i, jump) in file.jumps.iter().enumerate() {
-        // A world of the faces near the route alone: the whole map's take seconds to sort.
-        let b = bounds(jump);
-        let mut near = set.clone();
-        near.faces.retain(|f| {
-            f.v.iter()
-                .any(|p| p[0] >= b[0] && p[0] <= b[1] && p[1] >= b[2] && p[1] <= b[3])
-        });
-        let mut app = testkit::empty_world();
-        let built = colliders(&near);
-        let mut commands = app.world_mut().commands();
-        spawn_colliders(&mut commands, built);
-        app.world_mut().flush();
-        app.update();
-
-        let route = jump.route();
-        let flown = testkit::run(&mut app, move |world| {
-            fly(
-                &route,
-                world,
-                &body_shape(),
-                Duration::from_secs_f32(1.0 / 60.0),
-                LIMIT,
-            )
-        });
+        let flown = flown_on(&set, jump);
         let wrong = judge(jump, &flown);
+        if let Some(todays) = &todays {
+            let there = judge(jump, &flown_on(todays, jump));
+            eprintln!(
+                "jump {} on the buildings and props of {}: {}",
+                i + 1,
+                todays.objects_of.as_deref().unwrap_or("today's client"),
+                if there.is_empty() {
+                    "as written".to_string()
+                } else {
+                    there.join("; ")
+                }
+            );
+        }
         eprintln!(
             "jump {} ({}): {} of {} points in {:.1} s, {} jumps of {} taken, {}",
             i + 1,

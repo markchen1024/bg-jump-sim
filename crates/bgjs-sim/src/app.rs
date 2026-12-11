@@ -40,6 +40,7 @@ pub fn run(build: BuildId) -> AppExit {
         data: benilla_formats::wow_data(),
         map: Some(map),
         around: [start[0], start[1]],
+        today: crate::load::today_folder(),
     });
 
     // `BGJS_CHECK[=seconds]`: run for a bounded time, name every ECS fault, exit non-zero on any.

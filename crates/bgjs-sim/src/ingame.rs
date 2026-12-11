@@ -27,8 +27,10 @@ pub fn map_to_load(on: bool, live: bool, current: u32, held: Option<u32>) -> Opt
     (on && live && held != Some(current)).then_some(current)
 }
 
-/// The one line the full client carries on screen: that its rules are not checked against
-/// today's game, and where the faces stand.
+/// The one line the full client carries on screen: that neither its rules nor its buildings are
+/// today's game's, and where the faces stand. The body here meets the 1.12.1 buildings and
+/// props, whatever `BGJS_TODAY` names: in Warsong Gulch today's client has others
+/// ([`bgjs_collision::today`]), air walls among them.
 pub fn banner(cjk: bool, on: bool, state: &LoadState) -> String {
     let faces = match state {
         _ if !on => t(cjk, "关", "off").to_string(),
@@ -41,8 +43,9 @@ pub fn banner(cjk: bool, on: bool, state: &LoadState) -> String {
         "{} · {}{faces}",
         t(
             cjk,
-            "bg-jump-sim · 未校准：跳跃规则来自 1.12.1，还没和现在的游戏对过",
-            "bg-jump-sim · UNCALIBRATED: the jump rules are 1.12.1's, unchecked against today's game",
+            "bg-jump-sim · 未校准：跳跃规则和建筑碰撞都是 1.12.1 的，和现在的游戏不全一样",
+            "bg-jump-sim · UNCALIBRATED: the jump rules and the buildings' collision are 1.12.1's, \
+             not all as today's game has them",
         ),
         t(cjk, "F2 碰撞面：", "F2 faces: "),
     )
@@ -58,6 +61,9 @@ impl Plugin for InGamePlugin {
             data: benilla_formats::wow_data(),
             map: None,
             around: [0.0, 0.0],
+            // The faces drawn here are the ones the body meets, and the engine builds those
+            // from the 1.12.1 archives.
+            today: None,
         })
         .add_plugins(LoadPlugin)
         .add_plugins(OverlayPlugin);
@@ -230,11 +236,13 @@ mod tests {
                 LoadState::Failed("x".into()),
             ] {
                 assert!(
-                    banner(true, on, &state).contains("未校准"),
+                    banner(true, on, &state).contains("未校准")
+                        && banner(true, on, &state).contains("建筑碰撞"),
                     "{on} {state:?}"
                 );
                 assert!(
-                    banner(false, on, &state).contains("UNCALIBRATED"),
+                    banner(false, on, &state).contains("UNCALIBRATED")
+                        && banner(false, on, &state).contains("buildings"),
                     "{on} {state:?}"
                 );
             }
@@ -264,6 +272,7 @@ mod tests {
                 data: Some(std::env::temp_dir().join("bgjs-no-such-data-folder")),
                 map: None,
                 around: [0.0, 0.0],
+                today: None,
             })
             .add_plugins(LoadPlugin)
             .insert_resource(style)

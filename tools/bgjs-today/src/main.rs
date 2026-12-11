@@ -18,13 +18,14 @@ use casc_lib::extract::{CascStorage, OpenConfig};
 use casc_lib::root::flags::LocaleFlags;
 
 const USAGE: &str = "\
-bgjs-today --game <folder> --out <folder> (--map <name> --names <file> | --wdt <file id>)
+bgjs-today --game <folder> --out <folder> --map <name> (--names <file> | --wdt <file id>)
 
   --game <folder>   the game's folder, the one that holds .build.info; it is only read
-  --out <folder>    where to write: an empty folder, or one this tool wrote before
+  --out <folder>    where the maps' folders are kept (BGJS_TODAY); this map's is <out>/<name>
   --map <name>      the map's folder name under world/maps, such as pvpzone03
-  --names <file>    a list of names, `file id;path` a line (the community listfile)
-  --wdt <file id>   the file id of the map's table of tiles, in place of --map
+  --names <file>    a list of names, `file id;path` a line (the community listfile): it finds
+                    the map's table of tiles, and gives the files their names
+  --wdt <file id>   the file id of the map's table of tiles, when no list of names finds it
   --product <code>  which product of .build.info, when the folder holds several";
 
 /// What was asked for.
@@ -32,10 +33,18 @@ bgjs-today --game <folder> --out <folder> (--map <name> --names <file> | --wdt <
 struct Asked {
     game: PathBuf,
     out: PathBuf,
-    map: Option<String>,
+    /// The map's folder name under `world/maps`, in lower case.
+    map: String,
     names: Option<PathBuf>,
     wdt: Option<u32>,
     product: Option<String>,
+}
+
+impl Asked {
+    /// The map's own folder: under the one given, by the map's name.
+    fn folder(&self) -> PathBuf {
+        self.out.join(&self.map)
+    }
 }
 
 fn asked(args: &[String]) -> anyhow::Result<Asked> {
@@ -48,7 +57,7 @@ fn asked(args: &[String]) -> anyhow::Result<Asked> {
         match key.as_str() {
             "--game" => asked.game = value.into(),
             "--out" => asked.out = value.into(),
-            "--map" => asked.map = Some(value.to_ascii_lowercase()),
+            "--map" => asked.map = value.to_ascii_lowercase(),
             "--names" => asked.names = Some(value.into()),
             "--wdt" => {
                 asked.wdt = Some(value.parse().with_context(|| format!("--wdt {value}"))?);
@@ -60,12 +69,19 @@ fn asked(args: &[String]) -> anyhow::Result<Asked> {
     if asked.game.as_os_str().is_empty() || asked.out.as_os_str().is_empty() {
         bail!("--game and --out are both needed");
     }
-    match (&asked.map, &asked.wdt, &asked.names) {
-        (Some(_), None, Some(_)) | (None, Some(_), _) => Ok(asked),
-        (Some(_), Some(_), _) => bail!("--map and --wdt are two ways to say one thing"),
-        (Some(_), None, None) => bail!("--map needs --names to find the map's table by its name"),
-        (None, None, _) => bail!("which map: --map <name>, or --wdt <file id>"),
+    let one_name = |name: &str| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    if !one_name(&asked.map) {
+        bail!("--map <name> is needed: the map's folder name under world/maps, such as pvpzone03");
     }
+    if asked.wdt.is_none() && asked.names.is_none() {
+        bail!("the map's table of tiles is found by --names <file>, or given by --wdt <file id>");
+    }
+    Ok(asked)
 }
 
 /// Why a folder may not be written to, when it may not: it is in the game's folder, in a
@@ -131,8 +147,9 @@ fn running() -> anyhow::Result<Vec<String>> {
 
 fn run(args: &[String]) -> anyhow::Result<()> {
     let asked = asked(args)?;
-    if let Some(why) = refused(&asked.out, &asked.game) {
-        bail!("{} is not written to: {why}", asked.out.display());
+    let folder = asked.folder();
+    if let Some(why) = refused(&folder, &asked.game) {
+        bail!("{} is not written to: {why}", folder.display());
     }
     let games = running()?;
     if !games.is_empty() {
@@ -143,14 +160,14 @@ fn run(args: &[String]) -> anyhow::Result<()> {
             .map(BufReader::new)
             .with_context(|| format!("opening {}", path.display()))
     };
-    let wdt = match (asked.wdt, &asked.map, &asked.names) {
-        (Some(id), ..) => id,
-        (None, Some(map), Some(names)) => {
-            let table = format!("world/maps/{map}/{map}.wdt");
+    let wdt = match (asked.wdt, &asked.names) {
+        (Some(id), _) => id,
+        (None, Some(names)) => {
+            let table = format!("world/maps/{0}/{0}.wdt", asked.map);
             export::id_of(list(names)?, &table)?
                 .ok_or_else(|| anyhow!("{} has no {table}", names.display()))?
         }
-        _ => unreachable!("asked() lets nothing else through"),
+        (None, None) => unreachable!("asked() lets nothing else through"),
     };
 
     // The storage is opened with an empty list of names: given none, the crate that reads it
@@ -179,10 +196,10 @@ fn run(args: &[String]) -> anyhow::Result<()> {
         Some(names) => export::names_of(list(names)?, ids),
         None => Ok(Default::default()),
     };
-    let wrote = export::export(&read, wdt, &names, &asked.out, &note)?;
+    let wrote = export::export(&read, wdt, &names, &folder, &note)?;
     println!(
         "wrote {}: {} tiles, {} buildings in {} group files, {} models ({} files by name)",
-        asked.out.display(),
+        folder.display(),
         wrote.tiles,
         wrote.buildings,
         wrote.groups,
@@ -219,22 +236,30 @@ mod tests {
     #[test]
     fn a_map_is_asked_for_by_name_with_a_list_of_names_or_by_file_id() {
         let by_name = asked(&args("--game G --out O --map PVPZone03 --names N")).unwrap();
-        assert_eq!(by_name.map.as_deref(), Some("pvpzone03"));
-        assert_eq!((by_name.wdt, by_name.names), (None, Some("N".into())));
-        let by_id = asked(&args("--out O --game G --wdt 77 --product wowf")).unwrap();
+        assert_eq!(by_name.map, "pvpzone03");
+        assert_eq!((by_name.wdt, &by_name.names), (None, &Some("N".into())));
+        let by_id = asked(&args("--out O --game G --map m --wdt 77 --product wowf")).unwrap();
         assert_eq!(
             (by_id.wdt, by_id.product.as_deref()),
             (Some(77), Some("wowf"))
         );
+        // With both, the file id is the table and the list only gives names.
+        let both = asked(&args("--game G --out O --map m --names N --wdt 7")).unwrap();
+        assert_eq!((both.wdt, both.names), (Some(7), Some("N".into())));
+        // The map's folder is under the one given, by the map's name.
+        assert_eq!(by_name.folder(), PathBuf::from("O").join("pvpzone03"));
         for wrong in [
             "--game G --out O",
             "--game G --out O --map m",
-            "--game G --out O --map m --names N --wdt 7",
-            "--game G --wdt 7",
-            "--out O --wdt 7",
-            "--game G --out O --wdt seven",
-            "--game G --out O --wdt 7 --fast yes",
-            "--game G --out O --wdt",
+            "--game G --out O --wdt 7",
+            "--game G --map m --wdt 7",
+            "--out O --map m --wdt 7",
+            "--game G --out O --map m --wdt seven",
+            "--game G --out O --map m --wdt 7 --fast yes",
+            "--game G --out O --map m --wdt",
+            // A name that is not one folder's.
+            "--game G --out O --map a/b --wdt 7",
+            "--game G --out O --map .. --wdt 7",
         ] {
             assert!(asked(&args(wrong)).is_err(), "{wrong}");
         }

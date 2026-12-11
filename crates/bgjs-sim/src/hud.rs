@@ -35,6 +35,9 @@ pub struct HudModel<'a> {
     pub stats: Option<&'a LoadStats>,
     /// The part of the map that was loaded, when it is not all of it.
     pub part: Option<&'a Part>,
+    /// What the buildings and props were read from, when they are today's client's and not
+    /// the 1.12.1 archives'.
+    pub objects_of: Option<&'a str>,
     pub style: &'a OverlayStyle,
     /// WoW world yards.
     pub camera_wow: [f32; 3],
@@ -239,6 +242,51 @@ fn stats_lines(cjk: bool, stats: &LoadStats, lines: &mut Vec<String>) {
     }
 }
 
+/// Whose buildings and props the faces are: today's client's, with what the ground of the
+/// archives came to when held against today's, or the archives' own, with how to have today's.
+fn objects_lines(cjk: bool, objects_of: Option<&str>, stats: &LoadStats, lines: &mut Vec<String>) {
+    let s = sep(cjk);
+    let Some(of) = objects_of else {
+        lines.push(
+            t(
+                cjk,
+                "建筑和摆件：1.12.1 的，和现在的游戏不全一样（BGJS_TODAY 换成现在客户端的）",
+                "buildings and props: 1.12.1's, not all as today's game has them (BGJS_TODAY \
+                 takes today's client's)",
+            )
+            .to_string(),
+        );
+        return;
+    };
+    let mut line = if cjk {
+        format!("建筑和摆件：现在的客户端（{of}）{s}地面：1.12.1 的，")
+    } else {
+        format!("buildings and props: today's client ({of}){s}ground: 1.12.1's, ")
+    };
+    line += &match (cjk, stats.ground_unlike) {
+        (true, 0) => "和现在的一样".to_string(),
+        (false, 0) => "the same as today's".to_string(),
+        (true, n) => format!("有 {n} 个地块和现在的不一样"),
+        (false, n) => format!("{n} chunks not as today's"),
+    };
+    if stats.ground_unchecked > 0 {
+        let n = stats.ground_unchecked;
+        line += &if cjk {
+            format!("{s}{n} 个地图块没法核对")
+        } else {
+            format!("{s}{n} tiles could not be checked")
+        };
+    }
+    if stats.placements_passed_over > 0 {
+        line += &format!(
+            "{s}{} {}",
+            t(cjk, "没摆上的", "not placed"),
+            stats.placements_passed_over
+        );
+    }
+    lines.push(line);
+}
+
 /// A map too big to load whole: says how much of it there is, and when the camera has flown
 /// off it, that what it looks at was never loaded and how to load it.
 fn part_lines(cjk: bool, part: &Part, camera_wow: [f32; 3], lines: &mut Vec<String>) {
@@ -312,6 +360,9 @@ pub fn status_text(m: &HudModel) -> String {
             }
             if let Some(stats) = m.stats {
                 stats_lines(cjk, stats, &mut lines);
+                if !m.demo {
+                    objects_lines(cjk, m.objects_of, stats, &mut lines);
+                }
             }
             overlay_lines(cjk, m.style, &mut lines);
         }
@@ -860,6 +911,7 @@ fn update_hud(
         load: &state,
         stats: set.map(|s| &s.stats),
         part: set.and_then(|s| s.part.as_ref()),
+        objects_of: set.and_then(|s| s.objects_of.as_deref()),
         style: &style,
         camera_wow: cam
             .single()
@@ -953,6 +1005,7 @@ mod tests {
             marks: 0,
             bookmarks: 0,
             part: None,
+            objects_of: None,
             unsaved: false,
             markers_message: None,
             help_shown: true,
@@ -1076,6 +1129,60 @@ mod tests {
         let demo = HudModel { demo: true, ..m };
         assert!(status_text(&demo).contains("演示"));
         assert!(!status_text(&demo).contains("489"));
+    }
+
+    #[test]
+    fn the_panel_says_whose_buildings_and_props_the_faces_are() {
+        let style = OverlayStyle::default();
+        let stats = LoadStats::default();
+        // The archives' own: said, with how to have today's.
+        let old = status_text(&model(true, &LoadState::Ready, Some(&stats), &style));
+        assert!(old.contains("建筑和摆件：1.12.1 的"), "{old}");
+        assert!(old.contains("BGJS_TODAY"), "{old}");
+
+        let of = |cjk, stats| {
+            status_text(&HudModel {
+                objects_of: Some("wowf 1.2.3"),
+                ..model(cjk, &LoadState::Ready, Some(stats), &style)
+            })
+        };
+        let today = of(true, &stats);
+        assert!(
+            today.contains("建筑和摆件：现在的客户端（wowf 1.2.3）"),
+            "{today}"
+        );
+        assert!(today.contains("地面：1.12.1 的，和现在的一样"), "{today}");
+        assert!(!today.contains("BGJS_TODAY"), "{today}");
+
+        // Ground that is not today's is counted, and so is what could not be held against it
+        // or placed.
+        let unlike = LoadStats {
+            ground_unlike: 3,
+            ground_unchecked: 2,
+            placements_passed_over: 4,
+            ..LoadStats::default()
+        };
+        let s = of(true, &unlike);
+        assert!(
+            s.contains("地面：1.12.1 的，有 3 个地块和现在的不一样"),
+            "{s}"
+        );
+        assert!(s.contains("2 个地图块没法核对"), "{s}");
+        assert!(s.contains("没摆上的 4"), "{s}");
+        let e = of(false, &unlike);
+        assert!(e.is_ascii(), "{e}");
+        assert!(
+            e.contains("today's client (wowf 1.2.3)") && e.contains("3 chunks"),
+            "{e}"
+        );
+        assert!(e.contains("2 tiles") && e.contains("not placed 4"), "{e}");
+
+        // The demo scene is nobody's.
+        let demo = status_text(&HudModel {
+            demo: true,
+            ..model(true, &LoadState::Ready, Some(&stats), &style)
+        });
+        assert!(!demo.contains("1.12.1"), "{demo}");
     }
 
     #[test]

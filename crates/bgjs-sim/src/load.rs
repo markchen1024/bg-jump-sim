@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 
+use bgjs_collision::today::Folder;
 use bgjs_collision::{CollisionSet, Scope};
 
 /// The collision faces of the map on screen.
@@ -38,6 +39,18 @@ pub struct LoadInputs {
     pub map: Option<u32>,
     /// Where the viewer opens, in WoW world yards: a map too big to load whole loads around it.
     pub around: [f32; 2],
+    /// Where folders of today's client's files are kept, a folder for each map: a map that has
+    /// one takes its buildings and props from it ([`bgjs_collision::today`]).
+    pub today: Option<PathBuf>,
+}
+
+/// The folder `BGJS_TODAY` names, if it names one.
+pub fn today_folder() -> Option<PathBuf> {
+    folder_named(std::env::var_os(bgjs_collision::today::ENV))
+}
+
+fn folder_named(var: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    var.filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 /// How many tiles each way a map too big to load whole is loaded around the start point.
@@ -74,17 +87,31 @@ impl Plugin for LoadPlugin {
 type Loaded = Result<CollisionSet, String>;
 
 /// Reads a map's collision set on its own archive chain, so the engine's is never held up.
-fn load_from_archives(data: PathBuf, map: u32, around: [f32; 2]) -> Loaded {
+fn load_from_archives(data: PathBuf, map: u32, around: [f32; 2], today: Option<PathBuf>) -> Loaded {
+    // A folder that is named and is not there is said before anything is read: the 1.12.1
+    // buildings are never passed off as today's.
+    if let Some(kept) = today.as_ref().filter(|kept| !kept.is_dir()) {
+        return Err(format!(
+            "{} names {}, which is no folder",
+            bgjs_collision::today::ENV,
+            kept.display()
+        ));
+    }
     let mut chain = benilla_formats::open_chain(&data)
         .map_err(|e| format!("opening {}: {e:#}", data.display()))?;
     let dir = bgjs_collision::map_dir(&mut chain, map).map_err(|e| format!("{e:#}"))?;
-    CollisionSet::load(
+    let mut folder = match &today {
+        Some(kept) => Folder::of_map(kept, &dir).map_err(|e| format!("{e:#}"))?,
+        None => None,
+    };
+    CollisionSet::load_with(
         &mut chain,
         &dir,
         Scope::Auto {
             wow_xy: around,
             radius_tiles: AROUND_RADIUS_TILES,
         },
+        folder.as_mut(),
     )
     .map_err(|e| format!("{e:#}"))
 }
@@ -108,12 +135,13 @@ fn drive_load(
             Some(Plan::Load { data, map }) => {
                 let (tx, rx) = std::sync::mpsc::channel();
                 let around = inputs.around;
+                let today = inputs.today.clone();
                 let spawned = std::thread::Builder::new()
                     .name("bgjs-collision-load".into())
                     .stack_size(8 << 20)
                     .spawn(move || {
                         // The receiver is gone only when the app is, and then nobody wants this.
-                        let _ = tx.send(load_from_archives(data, map, around));
+                        let _ = tx.send(load_from_archives(data, map, around, today));
                     });
                 match spawned {
                     Ok(_) => {
@@ -144,10 +172,12 @@ fn drive_load(
                     *pending = None;
                     let s = &set.stats;
                     info!(
-                        "bgjs: {} — {} tiles, {} chunks ({} impassable), {} buildings, faces: \
-                         ground {} visible {} invisible {} fence {}; tree-unreachable {}, \
-                         missing files {}, unreadable {}",
+                        "bgjs: {} — buildings and props of {}; {} tiles, {} chunks ({} \
+                         impassable), {} buildings, faces: ground {} visible {} invisible {} \
+                         fence {}; tree-unreachable {}, missing files {}, unreadable {}; ground \
+                         unlike today's in {} chunks, unchecked in {} tiles",
                         set.map_dir,
+                        set.objects_of.as_deref().unwrap_or("the 1.12.1 archives"),
                         s.tiles,
                         s.chunks,
                         s.impassable_chunks,
@@ -159,6 +189,8 @@ fn drive_load(
                         s.wmo_unreachable,
                         s.missing.len(),
                         s.failed.len(),
+                        s.ground_unlike,
+                        s.ground_unchecked,
                     );
                     commands.insert_resource(CollisionWorld(Arc::new(set)));
                     *state = LoadState::Ready;
@@ -189,7 +221,27 @@ mod tests {
             data: data.map(Into::into),
             map: Some(489),
             around: [0.0, 0.0],
+            today: None,
         }
+    }
+
+    #[test]
+    fn the_folder_of_todays_files_is_the_one_the_variable_names() {
+        assert_eq!(folder_named(None), None);
+        assert_eq!(folder_named(Some("".into())), None);
+        assert_eq!(
+            folder_named(Some("D:/today".into())),
+            Some("D:/today".into())
+        );
+    }
+
+    #[test]
+    fn a_folder_of_todays_files_that_is_not_there_fails_the_load() {
+        // The 1.12.1 buildings are not passed off as today's: the load says what is wrong.
+        let nowhere = std::env::temp_dir().join("bgjs-no-such-data-folder");
+        let today = std::env::temp_dir().join("bgjs-no-such-folder-of-todays-files");
+        let why = load_from_archives(nowhere, 489, [0.0, 0.0], Some(today)).unwrap_err();
+        assert!(why.contains("BGJS_TODAY"), "{why}");
     }
 
     #[test]

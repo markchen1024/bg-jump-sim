@@ -3,6 +3,9 @@
 //! client: its terrain may be the same to the last point while its buildings, their air walls
 //! and the hulls of its props are not, and a jump is made on those.
 //!
+//! One folder holds one map. `BGJS_TODAY` names the folder they are kept in, each named as the
+//! map's folder under `World\Maps` is, in lower case ([`Folder::of_map`]).
+//!
 //! The folder holds each file under its name, an `index.csv` of `file id;path` lines, and under
 //! `tiles/` each terrain tile's file of placements. Today's files name a model by its file id
 //! where 1.12's give a name, in a tile's placements and in a building's own props alike; the
@@ -15,6 +18,9 @@ use anyhow::Context;
 use benilla_formats::{modf_world_box, Doodad, WmoInstance, MAP_CENTER};
 
 use crate::map::{Fetched, Files};
+
+/// The environment variable that names where the folders of today's files are kept.
+pub const ENV: &str = "BGJS_TODAY";
 
 /// The index of a folder: which path each file id was written under.
 pub const INDEX: &str = "index.csv";
@@ -271,6 +277,23 @@ impl Folder {
             by_id: parse_index(&text),
             note,
         })
+    }
+
+    /// The folder of a map among the folders kept in `kept`, or `None` when none is kept for
+    /// it: the map is then the archives' alone. `map_dir` is the map's folder name under
+    /// `World\Maps`, in any case.
+    pub fn of_map(kept: &Path, map_dir: &str) -> anyhow::Result<Option<Folder>> {
+        anyhow::ensure!(
+            kept.is_dir(),
+            "{} names {}, which is no folder",
+            ENV,
+            kept.display()
+        );
+        let dir = kept.join(map_dir.to_ascii_lowercase());
+        if !dir.is_dir() {
+            return Ok(None);
+        }
+        Folder::open(&dir).map(Some)
     }
 
     /// The path under the folder of a tile's file of placements.
@@ -639,6 +662,18 @@ mod tests {
         assert!(matches!(folder.fetch("props/gone.m2"), Fetched::Missing));
         // Nothing outside the folder is read, whatever a file names.
         assert!(matches!(folder.fetch("../outside.m2"), Fetched::Failed(_)));
+
+        // Kept under its map's name, it is found by the map; a map with no folder has none,
+        // and a folder with no index is not passed off as a map with none.
+        let kept = dir.join("kept");
+        std::fs::create_dir_all(kept.join("pvpzone03")).unwrap();
+        std::fs::create_dir_all(kept.join("azeroth")).unwrap();
+        std::fs::write(kept.join("pvpzone03").join(INDEX), "100;props/tree.m2\n").unwrap();
+        let found = Folder::of_map(&kept, "PVPZone03").unwrap().unwrap();
+        assert_eq!(found.path_of(100).as_deref(), Some("props/tree.m2"));
+        assert!(Folder::of_map(&kept, "Kalimdor").unwrap().is_none());
+        assert!(Folder::of_map(&kept, "Azeroth").is_err());
+        assert!(Folder::of_map(&dir.join("nowhere"), "PVPZone03").is_err());
 
         std::fs::write(dir.join(NOTE), "wowf 1.60.1\nmore\n").unwrap();
         assert_eq!(Folder::open(&dir).unwrap().note, "wowf 1.60.1");
