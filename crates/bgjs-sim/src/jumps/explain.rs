@@ -173,8 +173,8 @@ pub struct PanelKeys<'a> {
 
 /// What the screen says beside a jump spot, a page at a time: which one it is and for whom and
 /// the steps; or the reasons and a line on each jump of it; or its name alone. Every page says
-/// that none of it is checked against the game. `away` is how far the player stands from the
-/// start.
+/// that none of it is checked against the game, and of a route that is only marked, that the
+/// mover's rules do not fly it. `away` is how far the player stands from the start.
 pub fn panel(
     cjk: bool,
     jump: &Jump,
@@ -223,6 +223,9 @@ pub fn panel(
         });
     }
     facts.push(t(cjk, "未校准", "UNCALIBRATED").to_string());
+    if !jump.flies {
+        facts.push(t(cjk, "模拟器走不通", "NOT FLOWN").to_string());
+    }
     lines.push(facts.join(" · "));
 
     if page == Page::Steps {
@@ -242,7 +245,7 @@ pub fn panel(
             lines.push(t(cjk, "每一跳", "Each jump").to_string());
             lines.extend(hops.iter().map(|hop| hop_line(cjk, hop)));
         }
-        lines.push(
+        let standing = if jump.flies {
             t(
                 cjk,
                 "未校准：路线按 1.12.1 的移动规则试飞通过，还没和现在的游戏对过；\
@@ -250,8 +253,17 @@ pub fn panel(
                 "UNCALIBRATED: the route flies by the 1.12.1 movement rules, unchecked against \
                  today's game; try the jumps that ride up an edge first.",
             )
-            .to_string(),
-        );
+        } else {
+            t(
+                cjk,
+                "只是标记：这条线照来源标出，按 1.12.1 的移动规则模拟器走不通；\
+                 在游戏里实测过才算数，别当成试飞过的路线。",
+                "MARKED ONLY: the line is drawn from its source, and by the 1.12.1 movement \
+                 rules the simulator's body does not get along it. It counts once tried in the \
+                 game; do not take it for a route that was flown.",
+            )
+        };
+        lines.push(standing.to_string());
     }
 
     let next = match (page, cjk) {
@@ -409,6 +421,36 @@ mod tests {
              1. Run up to the crate\n\
              2. Jump\n\
              F12 why · F11 hides · /jump 1 goes to the start"
+        );
+    }
+
+    #[test]
+    fn a_route_that_is_only_marked_is_never_said_to_have_flown() {
+        let mut file = sample();
+        file.jumps[0].flies = false;
+        let steps = panel(true, &file.jumps[0], 1, 2, Some(12.4), Page::Steps, &KEYS);
+        assert!(
+            steps.contains("离起点 12 码 · 未校准 · 模拟器走不通\n"),
+            "{steps}"
+        );
+        let why = panel(true, &file.jumps[0], 1, 2, Some(12.4), Page::Why, &KEYS);
+        assert!(
+            why.contains("\n只是标记：这条线照来源标出，按 1.12.1 的移动规则模拟器走不通"),
+            "{why}"
+        );
+        assert!(!why.contains("试飞通过"), "{why}");
+        let en = panel(false, &file.jumps[0], 1, 2, None, Page::Why, &KEYS);
+        assert!(en.contains("UNCALIBRATED · NOT FLOWN\n"), "{en}");
+        assert!(
+            en.contains("\nMARKED ONLY: the line is drawn from its source"),
+            "{en}"
+        );
+        assert!(!en.contains("the route flies"), "{en}");
+        // And one that flies says nothing of the kind.
+        let flown = panel(true, &sample().jumps[0], 1, 2, Some(12.4), Page::Why, &KEYS);
+        assert!(
+            !flown.contains("走不通") && flown.contains("试飞通过"),
+            "{flown}"
         );
     }
 

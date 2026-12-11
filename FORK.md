@@ -206,7 +206,13 @@ route = [
 steps = ["跑到箱子前", "起跳"]
 why = ["箱子比一步高，比一跳低"]
 # who_en, steps_en, why_en: the same in English
+# flies = false: the route is only marked from its source; the mover's rules do not fly it
 ```
+
+A route is one the mover's rules fly, start to end, unless it says `flies = false`. That is
+for a jump the source shows and the rules do not reproduce: its line and words are drawn all
+the same, and its panel says NOT FLOWN and that it counts once tried in the game. The file's
+check below wants such a route to go on failing, so the mark comes off the day it flies.
 
 A file is flown against the map with no window:
 

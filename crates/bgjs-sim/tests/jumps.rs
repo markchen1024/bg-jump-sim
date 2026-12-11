@@ -1,6 +1,8 @@
 //! A jump file flown against the real map: every route of it must go as written by the mover's
-//! rules. It needs a 1.12.1 `Data` folder and `BGJS_JUMPS=<file>`, and is skipped without
-//! either. What it prints is points of a real map: read it, never commit it.
+//! rules, and every route it gives as only marked (`flies = false`) must not, so that the mark
+//! comes off the day the rules fly it. It needs a 1.12.1 `Data` folder and `BGJS_JUMPS=<file>`,
+//! and is skipped without either. What it prints is points of a real map: read it, never
+//! commit it.
 
 use std::time::Duration;
 
@@ -80,14 +82,19 @@ fn every_jump_of_the_file_flies_as_written() {
             flown.seconds,
             flown.took_off.len(),
             hops(jump).len(),
-            if wrong.is_empty() {
-                "as written".to_string()
-            } else {
-                wrong.join("; ")
+            match (wrong.is_empty(), jump.flies) {
+                (true, true) => "as written".to_string(),
+                (true, false) => "as written, though the file says it does not fly".to_string(),
+                (false, true) => wrong.join("; "),
+                (false, false) => format!("only marked, as the file says: {}", wrong.join("; ")),
             }
         );
-        if !wrong.is_empty() {
-            failed.push(format!("jump {}: {}", i + 1, wrong.join("; ")));
+        if wrong.is_empty() != jump.flies {
+            failed.push(if jump.flies {
+                format!("jump {}: {}", i + 1, wrong.join("; "))
+            } else {
+                format!("jump {}: it flies now: take `flies = false` out", i + 1)
+            });
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");

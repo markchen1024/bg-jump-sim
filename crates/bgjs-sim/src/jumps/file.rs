@@ -68,6 +68,11 @@ pub struct Jump {
     pub why: Vec<String>,
     #[serde(default)]
     pub why_en: Vec<String>,
+    /// Whether the mover's rules take a body along the route. `flies = false` is for a line
+    /// that is only marked from its source, the rules not getting a body along it: the screen
+    /// says so, and the file's check wants it to go on failing.
+    #[serde(default = "flown")]
+    pub flies: bool,
 }
 
 /// A point of a jump's route.
@@ -81,6 +86,10 @@ pub struct Point {
 
 fn stock_run() -> f32 {
     RUN_SPEED
+}
+
+fn flown() -> bool {
+    true
 }
 
 fn within_reach(p: &[f32; 3]) -> bool {
@@ -308,6 +317,20 @@ route = [{ to = [1.0, 0.0, 0.0] }]
         );
         assert_eq!(file.jumps[1].speed, 9.1);
         assert_eq!(file.jumps[1].video, None);
+    }
+
+    #[test]
+    fn a_route_flies_unless_the_file_says_it_is_only_marked() {
+        let file = sample();
+        assert!(file.jumps.iter().all(|jump| jump.flies));
+        let marked = SAMPLE.replacen("speed = 9.1", "speed = 9.1\nflies = false", 1);
+        assert_ne!(
+            marked, SAMPLE,
+            "the sample has the line this test writes after"
+        );
+        let file = read(&marked, 489).unwrap();
+        assert!(file.jumps[0].flies);
+        assert!(!file.jumps[1].flies);
     }
 
     #[test]
