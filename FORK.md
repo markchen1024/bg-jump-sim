@@ -177,6 +177,22 @@ the first thing to compare with the game, and the page says which jumps lean on 
 rules; nobody has made it in today's game because of that. The mover also gives every race one
 body, a third of a yard in radius: whether a tauren's is wider in today's game is not known here.
 
+**Forward and jump together.** A body standing still jumps off at a run only when forward and
+jump go down in the same frame. Forward first, and the body moves first, which from a steep face
+is a slide. Jump first, and it is a standing jump, given one push at a walk in the air. Players
+call the jump from a rest on a steep face a wall jump, and its two keys the hard part. A line over
+the panel says how the two last went down, when they were pressed within a quarter of a second of
+one another: in the same frame, and how many times in a row, or which came first and by how many
+frames. It watches the game's bindings from the start: W, the up arrow and both mouse buttons for
+forward, Space and numpad 0 for jump; the same keys typed into chat count too. Each try is logged.
+
+Coming to rest on a steep face is not taught. The mover has the rule that a body at rest with no
+key down is not moved or dropped, but where a falling body comes to rest on a steep face is decided
+where it touches an edge two faces share, and there the collision is benilla's own and not the
+client's. A search of one bank by the players' way (the keys let go in the air, then forward and
+jump together from where the body rests) met a single way up, and a take-off a ten-thousandth of a
+yard off lost it.
+
 ### The jump file
 
 Jump spots are points of a real map, so none are in this project. They are kept in

@@ -1,6 +1,7 @@
 //! The jump tutorial on screen: the route of the jump spot one stands nearest to drawn in the
 //! world, a word over each of its points, and beside them the steps and the reasons. A key
-//! shows and hides all of it.
+//! shows and hides all of it. Over the panel is a line on how forward and jump were last pressed
+//! together ([`super::press`]).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use benilla_world::world_map::CurrentMap;
 
 use super::explain::{arc, hops, panel, Page, PanelKeys};
 use super::file::{read_for, Jump, JumpFile};
+use super::press::{self, Presses};
 use crate::character::{Character, Mode};
 use crate::ingame::BannerCamera;
 use crate::load::LoadInputs;
@@ -220,11 +222,15 @@ impl Plugin for JumpsPlugin {
         })
         .init_resource::<Held>()
         .init_resource::<Standing>()
+        .init_resource::<Presses>()
         .init_gizmo_group::<JumpLines>()
         .add_systems(Startup, set_lines)
         .add_systems(
             Update,
-            (follow_map, look_at_file, toggle, choose, draw, write).chain(),
+            (
+                (follow_map, look_at_file, toggle, choose, draw, write).chain(),
+                press::watch.before(write),
+            ),
         );
         if !self.in_game {
             app.add_systems(Update, stand_with_the_character.before(choose));
@@ -480,6 +486,10 @@ struct PanelBox;
 #[derive(Component)]
 struct Word(usize);
 
+/// The line on how forward and jump were last pressed together.
+#[derive(Component)]
+struct PressLine;
+
 const PANEL_SIZE: f32 = 15.0;
 const WORD_SIZE: f32 = 16.0;
 /// The room a word over a point takes on the screen, in pixels: words nearer than this are
@@ -522,6 +532,25 @@ fn spawn_words(commands: &mut Commands, font: &UiFont, through: Option<Entity>) 
     if let Some(camera) = through {
         panel.insert(UiTargetCamera(camera));
     }
+    let mut pressed = commands.spawn((
+        PressLine,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(8.0),
+            top: Val::Percent(22.0),
+            max_width: Val::Px(480.0),
+            padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
+            ..default()
+        },
+        BackgroundColor(SHADE),
+        Visibility::Hidden,
+        Text::new(""),
+        text_font(PANEL_SIZE),
+        TextColor(WORD_COLOR),
+    ));
+    if let Some(camera) = through {
+        pressed.insert(UiTargetCamera(camera));
+    }
     for n in 0..WORDS {
         let mut word = commands.spawn((
             Word(n),
@@ -540,6 +569,28 @@ fn spawn_words(commands: &mut Commands, font: &UiFont, through: Option<Entity>) 
             word.insert(UiTargetCamera(camera));
         }
     }
+}
+
+/// The words of [`PressLine`], which is there to be written to only when they are not empty.
+type PressWords<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut Text, &'static mut Visibility),
+    (
+        With<PressLine>,
+        Without<PanelBox>,
+        Without<PanelText>,
+        Without<Word>,
+    ),
+>;
+
+/// What the line over the panel says now: how the two keys were last pressed, while that is
+/// fresh and the tutorial is not hidden.
+fn press_text(cjk: bool, hidden: bool, presses: &Presses, now: f32) -> String {
+    if hidden {
+        return String::new();
+    }
+    presses.line(cjk, now)
 }
 
 /// What the panel says now; nothing when there is nothing to say, or the tutorial is hidden.
@@ -587,6 +638,9 @@ fn write(
     mut panel_box: Query<&mut Visibility, (With<PanelBox>, Without<Word>)>,
     mut panel_words: Query<&mut Text, (With<PanelText>, Without<Word>)>,
     mut words_on: Query<(&Word, &mut Node, &mut Text, &mut Visibility), Without<PanelBox>>,
+    presses: Res<Presses>,
+    clock: Res<Time<Real>>,
+    mut press_words: PressWords,
     mut made: Local<bool>,
 ) {
     let Some(font) = font else { return };
@@ -621,6 +675,21 @@ fn write(
     for mut text in &mut panel_words {
         if text.0 != said {
             text.0.clone_from(&said);
+        }
+    }
+
+    let pressed = press_text(font.cjk, held.hidden, &presses, clock.elapsed_secs());
+    for (mut text, mut visibility) in &mut press_words {
+        let want = if pressed.is_empty() {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
+        if *visibility != want {
+            *visibility = want;
+        }
+        if text.0 != pressed {
+            text.0.clone_from(&pressed);
         }
     }
 
@@ -786,6 +855,15 @@ mod tests {
         assert_eq!(keys_from(Some("B,B"), stock), stock);
         assert_eq!(keys_from(Some("B,Q"), stock), stock);
         assert_eq!(keys_from(Some(""), stock), stock);
+    }
+
+    #[test]
+    fn the_line_on_the_two_keys_is_hidden_with_the_tutorial() {
+        let mut presses = Presses::default();
+        presses.frame(5.0, true, true);
+        assert!(press_text(true, false, &presses, 5.5).contains("同一帧"));
+        assert_eq!(press_text(true, true, &presses, 5.5), "");
+        assert_eq!(press_text(true, false, &presses, 60.0), "");
     }
 
     #[test]
