@@ -264,10 +264,50 @@ cargo run -p bgjs-sim                     # the viewer; opens Warsong Gulch (map
 | `BGJS_KEYS=M,B,F11` | press the named keys one after another, once loaded and after any `BGJS_PICK`. `W*1.5` holds a key a second and a half, `W~1.5` holds it while the keys after it are pressed, `wait*2` is two seconds of nothing |
 | `BGJS_MARKERS=<file>` | keep markers and bookmarks in this file, not `bgjs/markers-<map>.toml` |
 | `BGJS_JUMPS=<file>` | the jump tutorial's file (above), in the viewer and in the full client alike |
+| `BGJS_TODAY=<folder>` | where folders of today's client's files are kept: a map that has one takes its buildings and props from it (below) |
 | `BGJS_JUMP_KEYS=<key>,<key>` | two other keys for the tutorial: the one that shows and hides it, then the one that turns its page |
 | `BGJS_LANG=en` | the screen's text in English (it is Chinese when Windows has a Chinese font) |
 | `BGJS_CHECK=<seconds>` | run that long, print `BGJS_CHECK ok`, exit |
 | `BGJS_SHOT=<png>` | write one frame (at `BGJS_SHOT_AT` seconds, default 8) and exit |
+
+### The buildings and props of today's client
+
+The game one plays is not the 1.12.1 client. In Warsong Gulch its ground is the same to the last
+height, hole and flag, and its buildings are not: both bases have other collision faces, air
+walls among them, the four graveyard huts are other files, and a part of the props have other
+hulls. A jump made on a building is therefore tried on the wrong model unless today's is
+loaded.
+
+`tools/bgjs-today` writes what a map's collision needs out of a game's own storage (CASC) into a
+folder, and `BGJS_TODAY` names where such folders are kept:
+
+```powershell
+cd tools\bgjs-today
+cargo run -- --game "<the game's folder>" --out "D:\somewhere\today" `
+    --map pvpzone03 --names "<community-listfile.csv>"
+$env:BGJS_TODAY = "D:\somewhere\today"; cargo run -p bgjs-sim
+```
+
+- `--map` is the map's folder name under `world/maps` (Warsong Gulch is `pvpzone03`); the folder
+  written is `<out>\<map>`. `--names` is a list of `file id;path` lines, which finds the map's
+  table of tiles and gives the files their names; `--wdt <file id>` gives the table outright.
+- The game's folder is only read, and not while the game runs; nothing in it is run. What is
+  written is the game's own files, so the tool refuses a folder inside a repository or on a
+  synced drive. No network is used.
+- The tool is a package of its own, outside the workspace: the crate that reads the storage
+  ([casc-lib](https://crates.io/crates/casc-lib)) brings an HTTP stack, which the client does
+  not take. It is handed an empty list of names so that it fetches none.
+- With the folder loaded the panel says whose the buildings and props are, and how the 1.12.1
+  ground compared with today's, cell by cell. The ground is always the archives'; a cell that
+  differs is counted, not swapped. A folder that is named and is not there fails the load.
+- What is read from today's files: a tile's placements by file id (`_obj0`), a building's
+  groups and the models of its own props (`GFID`, `MODI`), and a model's hull from its
+  `MD21`-wrapped header. A building placed at another size than its own is passed over and
+  counted, as is a placement that names its model some other way.
+- **The full client does not use it.** A body there meets the buildings the engine builds from
+  the 1.12.1 archives, so its faces stay those and its banner says so. The jump file is judged
+  on those too; with `BGJS_TODAY` set, `cargo test -p bgjs-sim --test jumps` also flies each
+  route on today's buildings and prints what came of it.
 
 ### Keys
 
@@ -336,8 +376,9 @@ Build output goes to `D:\bg-jump-sim-build\target` (`.cargo/config.toml`).
 
 ## Changes to benilla's own files
 
-Our code lives in new crates under `crates/` whose names start with `bgjs-`. Every edit to a file
-that came from benilla is listed here, so a later merge from upstream knows what to keep.
+Our code lives in new crates under `crates/` whose names start with `bgjs-`, and in
+`tools/bgjs-today`, a package outside the workspace with a lock file of its own. Every edit to a
+file that came from benilla is listed here, so a later merge from upstream knows what to keep.
 
 | File | Change | Why |
 |---|---|---|
