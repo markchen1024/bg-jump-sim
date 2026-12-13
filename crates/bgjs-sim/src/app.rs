@@ -32,8 +32,13 @@ pub fn run(build: BuildId) -> AppExit {
 
     let mut app = App::new();
     app.insert_resource(build);
-    let start = view_start(map, demo);
+    let eye = view_eye();
+    // An eye's own place is also the place the map is loaded around.
+    let start = eye.map_or_else(|| view_start(map, demo), |eye| eye.at);
     app.insert_resource(ViewStart(start));
+    if let Some(eye) = eye {
+        app.insert_resource(eye);
+    }
     // The collision set is read for the same map and from the same folder the engine draws.
     app.insert_resource(LoadInputs {
         demo,
@@ -150,6 +155,16 @@ fn view_start(map: u32, demo: bool) -> [f32; 3] {
             camera::default_start(map, demo)
         }),
     }
+}
+
+/// `BGJS_EYE=<x>,<y>,<z>,<heading>,<pitch>`: where the camera itself stands and how it looks.
+fn view_eye() -> Option<camera::Eye> {
+    let v = std::env::var("BGJS_EYE").ok()?;
+    let eye = camera::parse_eye(&v);
+    if eye.is_none() {
+        warn!("bgjs: BGJS_EYE wants `x,y,z,heading,pitch`; opening as without it");
+    }
+    eye
 }
 
 /// `BGJS_CHECK` in seconds: unset is off, bare or unparseable is [`CHECK_SECS_DEFAULT`].
