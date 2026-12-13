@@ -85,7 +85,12 @@ pub fn step(
     if body.wedged && (on_floor || probe_down(center, LAND_PROBE).is_none()) {
         body.wedged = false;
     }
-    let grounded = on_floor || body.wedged;
+    // The rest on a steep face lasts while nothing but a jump is asked: a movement key alone ends
+    // it, and the body falls from where it stood.
+    if moving && !intent.jump {
+        body.perched = false;
+    }
+    let grounded = on_floor || body.wedged || body.perched;
 
     let mut jumped = false;
     if grounded {
@@ -94,6 +99,7 @@ pub fn step(
             body.vel_y = JUMP_SPEED;
             body.launch_vz = JUMP_SPEED;
             body.wedged = false;
+            body.perched = false;
             body.steep_support = false;
             jumped = true;
             // A moving jump is locked to its momentum; a standing one may steer once.
@@ -167,7 +173,26 @@ pub fn step(
     } else {
         body.wedge_still = 0;
     }
-    let grounded = grounded || body.wedged;
+    // The rest on a steep face ([`Rules::perch_cos`]), the players' pixel clip: a body in the air
+    // with no movement key held, moving into a face no steeper than the limit, stops there,
+    // whichever way it is going, up or down. Benilla lands a body only where it can walk; this
+    // is read off players' recordings, where a body let go in the air stays on a steep bank, a
+    // movement key drops it, and a jump from there needs forward pressed in the very same frame.
+    if let Some(limit) = body.rules.perch_cos {
+        if !grounded && !jumped && !moving {
+            // Twice what a body held a skin's width off the steepest such face needs.
+            let reach = LAND_PROBE.max(2.0 * SKIN_WIDTH / limit);
+            let velocity = body.horiz_vel + Vec3::Y * body.vel_y;
+            let met = probe_down(center, reach).is_some_and(|h| {
+                (limit..GROUND_COS).contains(&h.face_normal.y) && velocity.dot(h.face_normal) < 0.0
+            });
+            if met {
+                body.perched = true;
+                body.vel_y = 0.0;
+            }
+        }
+    }
+    let grounded = grounded || body.wedged || body.perched;
 
     body.pos = center - half_h;
     // The airborne record: a launch frame counts though the body still stands, or the next frame
@@ -575,7 +600,7 @@ mod tests {
 
     use crate::consts::*;
     use crate::testkit::{self, flat, ledge, quad, ramp, Tri};
-    use crate::{body_shape, step, Body, Intent, Outcome};
+    use crate::{body_shape, step, Body, Intent, Outcome, Rules};
 
     const FPS: f32 = 60.0;
     const NORTH: Vec3 = Vec3::NEG_Z;
@@ -783,6 +808,180 @@ mod tests {
         assert!(gentle > 1.0, "walked {gentle} yd up a 30° slope");
         let steep = walk(60.0, 120);
         assert!(steep < 0.7, "got {steep} yd up a 60° slope");
+    }
+
+    /// A body put on the flat a yard south of a ramp's foot, with the players' pixel clip.
+    fn with_the_pixel_clip() -> Body {
+        Body {
+            rules: Rules::pixel_clip(),
+            ..Body::at(Vec3::new(0.0, 0.05, 1.0))
+        }
+    }
+
+    /// Forward and jump pressed in the same step and let go two steps on, then nothing.
+    fn wall_jump(dir: Vec3, then_still: usize) -> Vec<Intent> {
+        let pressed = Intent {
+            dir,
+            ..run_at(RUN_SPEED)
+        };
+        let mut intents = vec![
+            Intent {
+                jump: true,
+                ..pressed
+            },
+            pressed,
+            pressed,
+        ];
+        intents.extend(settle(then_still));
+        intents
+    }
+
+    /// The rows of a body that settles, then jumps at the ramp to its north and lets go.
+    fn jumped_at_a_ramp(degrees: f32, body: Body) -> Vec<(Body, Outcome)> {
+        let mut intents = settle(20);
+        intents.extend(wall_jump(NORTH, 150));
+        fly(ramp(degrees), body, intents)
+    }
+
+    #[test]
+    fn the_pixel_clip_s_limit_is_the_slope_of_the_foot_cone() {
+        let cone = 1.0 / (1.0 + STEP_SLOPE_RATIO * STEP_SLOPE_RATIO).sqrt();
+        assert!(
+            (PERCH_COS - cone).abs() < 1e-5,
+            "{PERCH_COS} against {cone}"
+        );
+        assert_eq!(Rules::pixel_clip().perch_cos, Some(PERCH_COS));
+        assert_eq!(Rules::default().perch_cos, None);
+    }
+
+    #[test]
+    fn a_body_let_go_in_the_air_rests_on_a_steep_face_it_comes_down_on() {
+        let rows = jumped_at_a_ramp(55.0, with_the_pixel_clip());
+        let (body, outcome) = &rows[rows.len() - 1];
+        assert!(body.pos.y > 0.4, "came to rest {} yd up", body.pos.y);
+        assert!(outcome.grounded && !body.airborne);
+        // It stays where it stopped: the last second of the run moves it nowhere.
+        let before = &rows[rows.len() - 61].0;
+        assert_eq!(before.pos, body.pos);
+    }
+
+    #[test]
+    fn by_benillas_rules_the_same_jump_slides_back_to_the_foot() {
+        let rows = jumped_at_a_ramp(55.0, Body::at(Vec3::new(0.0, 0.05, 1.0)));
+        let body = &rows[rows.len() - 1].0;
+        assert!(body.pos.y < 0.1, "ended {} yd up", body.pos.y);
+    }
+
+    #[test]
+    fn a_face_past_the_limit_is_slid_down_as_before() {
+        let rows = jumped_at_a_ramp(70.0, with_the_pixel_clip());
+        let body = &rows[rows.len() - 1].0;
+        assert!(body.pos.y < 0.1, "ended {} yd up", body.pos.y);
+    }
+
+    #[test]
+    fn with_a_movement_key_held_the_rest_on_a_steep_face_is_not_had() {
+        let held = |body: Body| {
+            let mut intents = settle(20);
+            intents.push(Intent {
+                jump: true,
+                ..run_at(RUN_SPEED)
+            });
+            intents.extend(vec![run_at(RUN_SPEED); 150]);
+            let rows = fly(ramp(55.0), body, intents);
+            rows[rows.len() - 1].0.pos
+        };
+        let today = held(with_the_pixel_clip());
+        let benilla = held(Body::at(Vec3::new(0.0, 0.05, 1.0)));
+        assert_eq!(today, benilla);
+    }
+
+    #[test]
+    fn forward_and_jump_in_one_step_leave_a_rest_on_a_steep_face_at_the_run_s_speed() {
+        // Aslant, a third of the run into the face: the take-off then rises faster than the face.
+        let aslant = Vec3::new(60.0f32.to_radians().sin(), 0.0, -60.0f32.to_radians().cos());
+        let mut intents = settle(20);
+        intents.extend(wall_jump(NORTH, 100));
+        intents.extend(wall_jump(aslant, 100));
+        let rows = fly(ramp(55.0), with_the_pixel_clip(), intents);
+        let first = rows[20 + 102].0.pos;
+        let (off, took_off) = &rows[20 + 103];
+        assert!(took_off.jumped, "no take-off from the rest");
+        assert!((off.horiz_vel.length() - RUN_SPEED).abs() < 1e-3);
+        let (second, outcome) = &rows[rows.len() - 1];
+        assert!(outcome.grounded);
+        assert!(
+            second.pos.y - first.y > 1.0,
+            "the second jump rose {} yd",
+            second.pos.y - first.y
+        );
+    }
+
+    #[test]
+    fn a_body_going_away_from_a_steep_face_is_not_held_by_it_though_it_is_within_reach() {
+        // 44 degrees off straight in, the body rises 7.8 yd/s and the face under it 7.2: the two
+        // part by a hundredth of a yard a step, so the face is still within reach when the keys
+        // are let go, and is met again only once gravity has brought the body back to it.
+        let aslant = Vec3::new(44.0f32.to_radians().sin(), 0.0, -44.0f32.to_radians().cos());
+        let mut intents = settle(20);
+        intents.extend(wall_jump(NORTH, 100));
+        intents.push(Intent {
+            jump: true,
+            dir: aslant,
+            ..run_at(RUN_SPEED)
+        });
+        intents.extend(settle(100));
+        let rows = fly(ramp(55.0), with_the_pixel_clip(), intents);
+        let first = rows[20 + 102].0.pos.y;
+        assert!(rows[20 + 103].1.jumped);
+        let (after, outcome) = &rows[20 + 104];
+        assert!(
+            !outcome.grounded && after.vel_y > 0.0,
+            "held in the step after the take-off, {} yd up from the rest",
+            after.pos.y - first
+        );
+        let (second, outcome) = &rows[rows.len() - 1];
+        assert!(outcome.grounded);
+        assert!(
+            second.pos.y - first > 0.3,
+            "rose {} yd",
+            second.pos.y - first
+        );
+    }
+
+    #[test]
+    fn a_movement_key_alone_ends_a_rest_on_a_steep_face() {
+        let mut intents = settle(20);
+        intents.extend(wall_jump(NORTH, 100));
+        intents.extend(vec![run_at(RUN_SPEED); 40]);
+        intents.extend(settle(60));
+        let rows = fly(ramp(55.0), with_the_pixel_clip(), intents);
+        let rest = rows[20 + 102].0.pos.y;
+        let end = rows[rows.len() - 1].0.pos.y;
+        assert!(end < rest - 0.3, "from {rest} yd up to {end}");
+    }
+
+    #[test]
+    fn a_jump_alone_from_a_rest_on_a_steep_face_goes_straight_up_and_comes_back() {
+        let mut intents = settle(20);
+        intents.extend(wall_jump(NORTH, 100));
+        intents.push(Intent {
+            jump: true,
+            ..Intent::default()
+        });
+        intents.extend(settle(100));
+        let rows = fly(ramp(55.0), with_the_pixel_clip(), intents);
+        let rest = rows[20 + 102].0.pos;
+        assert!(rest.y > 0.4, "at rest {} yd up", rest.y);
+        let (up, took_off) = &rows[20 + 103];
+        assert!(took_off.jumped && up.horiz_vel == Vec3::ZERO);
+        let top = rows[20 + 103..]
+            .iter()
+            .map(|(b, _)| b.pos.y)
+            .fold(f32::MIN, f32::max);
+        assert!(top - rest.y > 1.5, "rose {} yd", top - rest.y);
+        let back = rows[rows.len() - 1].0.pos;
+        assert!((back - rest).length() < 0.1, "from {rest} back to {back}");
     }
 
     #[test]

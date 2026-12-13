@@ -223,6 +223,9 @@ pub fn panel(
         });
     }
     facts.push(t(cjk, "未校准", "UNCALIBRATED").to_string());
+    if jump.clips() {
+        facts.push(t(cjk, "卡墙规则是推测", "PIXEL CLIP IS A GUESS").to_string());
+    }
     if !jump.flies {
         facts.push(t(cjk, "模拟器走不通", "NOT FLOWN").to_string());
     }
@@ -245,7 +248,18 @@ pub fn panel(
             lines.push(t(cjk, "每一跳", "Each jump").to_string());
             lines.extend(hops.iter().map(|hop| hop_line(cjk, hop)));
         }
-        let standing = if jump.flies {
+        let standing = if jump.flies && jump.clips() {
+            t(
+                cjk,
+                "未校准：这条路线靠“卡墙”：跳向陡面后松开方向键，人就停在陡面上。\
+                 这条规则是照玩家录像推出来的，没在任何客户端里量过；\
+                 试飞通过只说明按这条推测走得通，先在游戏里实测。",
+                "UNCALIBRATED: the route needs the pixel clip, a body let go in the air coming \
+                 to rest on a steep face. That rule is a guess from players' recordings, \
+                 measured in no client: the route flying shows only that the guess allows it. \
+                 Try it in the game first.",
+            )
+        } else if jump.flies {
             t(
                 cjk,
                 "未校准：路线按 1.12.1 的移动规则试飞通过，还没和现在的游戏对过；\
@@ -452,6 +466,32 @@ mod tests {
             !flown.contains("走不通") && flown.contains("试飞通过"),
             "{flown}"
         );
+    }
+
+    #[test]
+    fn a_route_that_needs_the_pixel_clip_says_the_rule_is_a_guess() {
+        let mut file = sample();
+        file.jumps[0].route[1].let_go = true;
+        let steps = panel(true, &file.jumps[0], 1, 2, Some(12.4), Page::Steps, &KEYS);
+        assert!(
+            steps.contains("离起点 12 码 · 未校准 · 卡墙规则是推测\n"),
+            "{steps}"
+        );
+        let why = panel(true, &file.jumps[0], 1, 2, Some(12.4), Page::Why, &KEYS);
+        assert!(why.contains("\n未校准：这条路线靠“卡墙”"), "{why}");
+        assert!(!why.contains("按 1.12.1 的移动规则试飞通过"), "{why}");
+        let en = panel(false, &file.jumps[0], 1, 2, None, Page::Why, &KEYS);
+        assert!(
+            en.contains("UNCALIBRATED · PIXEL CLIP IS A GUESS\n"),
+            "{en}"
+        );
+        assert!(
+            en.contains("\nUNCALIBRATED: the route needs the pixel clip"),
+            "{en}"
+        );
+        // One that needs none of it says none of it.
+        let plain = panel(true, &sample().jumps[0], 1, 2, Some(12.4), Page::Why, &KEYS);
+        assert!(!plain.contains("卡墙"), "{plain}");
     }
 
     #[test]

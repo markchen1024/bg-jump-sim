@@ -15,7 +15,7 @@ pub mod world;
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
 
-pub use body::{Body, Intent, Outcome};
+pub use body::{Body, Intent, Outcome, Rules};
 pub use drive::{intent, pilot_step, turned, Controls, Pilot, Speeds};
 pub use mover::{body_shape, fall_step, step};
 pub use route::{fly, Flown, Leg, Route};

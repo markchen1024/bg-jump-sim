@@ -95,14 +95,19 @@ pub fn nearest(jumps: &[Jump], at: [f32; 3], within: f32) -> Option<(usize, f32)
 }
 
 /// The words over a jump's points: the start, each point that jumps and where that jump comes
-/// down, and the end.
+/// down or, its keys let go, clips onto a face, and the end.
 pub fn words(cjk: bool, jump: &Jump) -> Vec<(String, [f32; 3])> {
     let mut out = vec![(t(cjk, "起点", "Start").to_string(), jump.start)];
     let mut jumps = 0;
     for (i, point) in jump.route.iter().enumerate() {
         let mut said = Vec::new();
         if i > 0 && jump.route[i - 1].hop {
-            said.push(format!("{}{jumps}", t(cjk, "落", "L")));
+            let how = if point.let_go {
+                t(cjk, "卡", "C")
+            } else {
+                t(cjk, "落", "L")
+            };
+            said.push(format!("{how}{jumps}"));
         }
         if point.hop {
             jumps += 1;
@@ -791,6 +796,7 @@ mod tests {
         longer.route.push(crate::jumps::file::Point {
             to: [10.0, 30.0, 6.5],
             hop: false,
+            let_go: false,
         });
         assert_eq!(
             words(true, &longer),
@@ -815,6 +821,12 @@ mod tests {
         twice.route[1].hop = true;
         let said: Vec<String> = words(true, &twice).into_iter().map(|w| w.0).collect();
         assert_eq!(said, ["起点", "跳1", "落1 · 跳2", "终点"]);
+        // A landing come to with the keys let go is a clip on the face, and says so.
+        twice.route[1].let_go = true;
+        let said: Vec<String> = words(true, &twice).into_iter().map(|w| w.0).collect();
+        assert_eq!(said, ["起点", "跳1", "卡1 · 跳2", "终点"]);
+        let said: Vec<String> = words(false, &twice).into_iter().map(|w| w.0).collect();
+        assert_eq!(said, ["Start", "J1", "C1 · J2", "End"]);
     }
 
     #[test]

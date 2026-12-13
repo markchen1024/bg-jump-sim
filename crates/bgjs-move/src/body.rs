@@ -3,6 +3,24 @@
 
 use bevy::prelude::*;
 
+/// The rules a body moves by where they are not benilla's.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rules {
+    /// The cosine of the steepest slope a body comes to rest on out of the air with no movement
+    /// key held. `None`, as benilla has it: it rests only where it can walk.
+    pub perch_cos: Option<f32>,
+}
+
+impl Rules {
+    /// With the rest on steep faces that players call a pixel clip, so far as their recordings
+    /// show it: a rule read off video and not measured in any client.
+    pub fn pixel_clip() -> Self {
+        Self {
+            perch_cos: Some(crate::consts::PERCH_COS),
+        }
+    }
+}
+
 /// The mover's state. Two bodies that compare equal move alike from then on.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Body {
@@ -16,6 +34,8 @@ pub struct Body {
     pub launch_vz: f32,
     /// Slow fall: the body sinks no faster than [`crate::consts::FEATHER_TERMINAL_VELOCITY`].
     pub slow_fall: bool,
+    /// The rules it moves by.
+    pub rules: Rules,
     /// In the air after the last step, the step that took off included.
     pub airborne: bool,
     /// The flight's direction is set and the keys no longer steer it.
@@ -23,6 +43,9 @@ pub struct Body {
     /// At rest pinched between steep faces, which counts as landed.
     pub(crate) wedged: bool,
     pub(crate) wedge_still: u8,
+    /// At rest on a face too steep to walk, come down on with no movement key held
+    /// ([`Rules::perch_cos`]): it may jump from there, and a movement key alone ends the rest.
+    pub(crate) perched: bool,
     /// Held up by a steep face it is climbing over or stepping down from.
     pub(crate) steep_support: bool,
     /// Where the last step left the body standing: a body still there with nothing asked of it

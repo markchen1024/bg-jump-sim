@@ -39,6 +39,11 @@ pub const FOOT_CONE_HEIGHT: f32 = CAPSULE_RADIUS * STEP_SLOPE_RATIO;
 /// The landing probe (yd): airborne, walk mode resumes only this close to the floor, so the arc
 /// ends where the slide contacts rather than [`GROUND_PROBE`] early.
 pub const LAND_PROBE: f32 = 0.05;
+/// The cosine of the steepest slope a body let go in the air comes to rest on under
+/// [`crate::Rules::pixel_clip`]: 61.6°, the slope of the reference's foot cone
+/// ([`STEP_SLOPE_RATIO`]), under which a face is met by the foot and over which by the body's
+/// side. A guess that fits players' recordings, measured in no client.
+pub const PERCH_COS: f32 = 0.475_635;
 /// Stalled airborne frames (see [`WEDGE_STALL_RATIO`]) that count as resting wedged between two
 /// steep faces: the fall ends there, and nothing becomes walkable by it.
 pub const WEDGE_STILL_FRAMES: u8 = 3;

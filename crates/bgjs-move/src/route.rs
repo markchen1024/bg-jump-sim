@@ -9,7 +9,7 @@ use avian3d::prelude::Collider;
 use benilla_world::collision::WorldCollision;
 use bevy::prelude::*;
 
-use crate::body::{Body, Intent};
+use crate::body::{Body, Intent, Rules};
 use crate::drive::Speeds;
 use crate::mover::step;
 
@@ -21,6 +21,9 @@ pub struct Leg {
     pub to: Vec3,
     /// Jump on getting there, toward the next point.
     pub hop: bool,
+    /// The keys are let go on the way there, a moment after the jump toward it: the point is got
+    /// to where the body next stands still, wherever that is.
+    pub let_go: bool,
 }
 
 /// A place to start from and the points to go through.
@@ -29,6 +32,8 @@ pub struct Route {
     pub start: Vec3,
     pub legs: Vec<Leg>,
     pub speeds: Speeds,
+    /// The rules the body moves by.
+    pub rules: Rules,
 }
 
 /// What a run of a route came to.
@@ -56,6 +61,9 @@ pub struct Flown {
 const SETTLE_STEPS: usize = 30;
 /// Steps a body must stand after the last point for the run to count as ended there.
 const REST_STEPS: usize = 6;
+/// Steps the keys of a jump stay down before a hand lets them go, the take-off's among them:
+/// players' recordings show two to five frames at 60 a second.
+const HELD_STEPS: usize = 3;
 
 /// Runs `route` in `world`, a step every `tick`, for no longer than `limit` seconds. A body that
 /// is stopped short of a point keeps pushing at it until the time is up, and the answer says how
@@ -69,7 +77,10 @@ pub fn fly(
 ) -> Flown {
     let dt = tick.as_secs_f32();
     let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
-    let mut body = Body::at(route.start);
+    let mut body = Body {
+        rules: route.rules,
+        ..Body::at(route.start)
+    };
     for _ in 0..SETTLE_STEPS {
         step(&mut body, world, shape, &Intent::default(), tick);
     }
@@ -77,29 +88,39 @@ pub fn fly(
     let mut flown = Flown::default();
     let mut jump_due = false;
     let mut in_flight = false;
+    // Steps the keys have been down since the last take-off.
+    let mut held = 0;
     let mut rested = 0;
     while flown.seconds < limit {
         let target = route.legs.get(flown.reached);
+        // On the way to a point come to with the keys let go, they are down only to take off
+        // and for the moment after.
+        let hands_off =
+            target.is_some_and(|leg| leg.let_go) && !jump_due && !(in_flight && held < HELD_STEPS);
         let intent = match target {
-            Some(leg) => Intent {
+            Some(leg) if !hands_off => Intent {
                 dir: flat(leg.to - body.pos),
                 speed: route.speeds.run,
                 jump: jump_due && !body.airborne,
                 nudge_speed: route.speeds.walk.min(route.speeds.run),
             },
-            None => Intent::default(),
+            _ => Intent::default(),
         };
         let from = body.pos;
+        let was_due = jump_due;
         let outcome = step(&mut body, world, shape, &intent, tick);
         flown.seconds += dt;
         flown.path.push(body.pos);
         if outcome.jumped {
             jump_due = false;
             in_flight = true;
+            held = 1;
             flown.took_off.push(from);
         } else if in_flight && outcome.grounded {
             in_flight = false;
             flown.landed.push(body.pos);
+        } else if in_flight && !hands_off {
+            held += 1;
         }
 
         let Some(leg) = target else {
@@ -111,8 +132,14 @@ pub fn fly(
             continue;
         };
         // A point is got to within a step's travel of it, on the map: a body carried past it in
-        // the air turns back for it once it stands.
-        if flat(leg.to - body.pos).length() <= route.speeds.run * dt {
+        // the air turns back for it once it stands. One come to with the keys let go is got to
+        // where the body stands once its jump is over, wherever that is.
+        let got_there = if leg.let_go {
+            !was_due && outcome.grounded
+        } else {
+            flat(leg.to - body.pos).length() <= route.speeds.run * dt
+        };
+        if got_there {
             flown.reached += 1;
             flown.passed.push(body.pos);
             jump_due = leg.hop;
@@ -128,7 +155,7 @@ mod tests {
     use super::*;
     use crate::body_shape;
     use crate::consts::{GRAVITY, JUMP_SPEED, RUN_SPEED};
-    use crate::testkit::{self, flat, ledge};
+    use crate::testkit::{self, flat, ledge, ramp};
 
     fn run(tris: Vec<testkit::Tri>, route: Route, limit: f32) -> Flown {
         let mut app = testkit::world(&tris);
@@ -147,7 +174,29 @@ mod tests {
         Leg {
             to: Vec3::new(x, y, z),
             hop: false,
+            let_go: false,
         }
+    }
+
+    /// A point come to with the keys let go.
+    fn rest(x: f32, y: f32, z: f32) -> Leg {
+        Leg {
+            let_go: true,
+            ..to(x, y, z)
+        }
+    }
+
+    /// From 3 yd south of a 55° ramp's foot: a jump a yard short of it, and the keys let go.
+    fn at_the_ramp(more: Vec<Leg>, rules: Rules) -> Flown {
+        let mut legs = vec![hop(0.0, 0.0, 1.0)];
+        legs.extend(more);
+        let route = Route {
+            start: Vec3::new(0.0, 0.05, 3.0),
+            legs,
+            speeds: Speeds::stock(),
+            rules,
+        };
+        run(ramp(55.0), route, 10.0)
     }
 
     fn hop(x: f32, y: f32, z: f32) -> Leg {
@@ -167,6 +216,7 @@ mod tests {
             start: Vec3::new(0.0, 0.05, 0.0),
             legs: vec![to(0.0, 0.0, -10.0), to(5.0, 0.0, -10.0)],
             speeds: Speeds::stock(),
+            rules: Rules::default(),
         };
         let flown = run(flat(50.0), route, 10.0);
         assert_eq!(flown.reached, 2);
@@ -191,6 +241,7 @@ mod tests {
             start: Vec3::new(0.0, 0.05, 0.0),
             legs: vec![hop(0.0, 0.0, -5.0), to(0.0, 0.0, -15.0)],
             speeds: Speeds::stock(),
+            rules: Rules::default(),
         };
         let flown = run(flat(50.0), route, 10.0);
         assert_eq!(flown.reached, 2);
@@ -209,6 +260,7 @@ mod tests {
             start: Vec3::new(0.0, 0.05, 6.0),
             legs: vec![first, to(0.0, 1.5, -3.0)],
             speeds: Speeds::stock(),
+            rules: Rules::default(),
         };
         let walked = run(ledge(1.5), onto(to(0.0, 0.0, 2.0)), 4.0);
         assert_eq!(walked.reached, 1, "stopped by the riser");
@@ -228,6 +280,7 @@ mod tests {
             start: Vec3::new(0.0, 1.55, -3.0),
             legs: vec![to(0.0, 1.5, -1.0), to(0.0, 1.5, 3.0)],
             speeds: Speeds::stock(),
+            rules: Rules::default(),
         };
         let flown = run(ledge(1.5), route, 4.0);
         assert_eq!(flown.reached, 2);
@@ -248,6 +301,7 @@ mod tests {
             start: Vec3::new(0.0, 1.55, -3.0),
             legs: vec![to(0.0, 1.5, 1.0), to(0.0, 1.5, -8.0)],
             speeds: Speeds::stock(),
+            rules: Rules::default(),
         };
         let flown = run(ledge(1.5), route, 4.0);
         assert_eq!(flown.reached, 1, "{:?}", flown.passed);
@@ -256,11 +310,65 @@ mod tests {
     }
 
     #[test]
+    fn a_point_come_to_with_the_keys_let_go_is_where_the_body_next_stands() {
+        let flown = at_the_ramp(vec![rest(0.0, 1.5, -1.0)], Rules::pixel_clip());
+        assert_eq!(flown.reached, 2);
+        assert_eq!((flown.took_off.len(), flown.landed.len()), (1, 1));
+        assert!(flown.standing);
+        // Up on the face, and left there: the run ends where the jump came to rest.
+        assert!(flown.passed[1].y > 1.0, "{:?}", flown.passed[1]);
+        assert_eq!(flown.end, flown.passed[1]);
+        assert_eq!(flown.end, flown.landed[0]);
+    }
+
+    #[test]
+    fn by_benillas_rules_the_body_let_go_at_a_steep_face_stands_again_at_its_foot() {
+        let flown = at_the_ramp(vec![rest(0.0, 1.5, -1.0)], Rules::default());
+        assert_eq!(flown.reached, 2);
+        assert!(flown.standing);
+        assert!(flown.passed[1].y < 0.1, "{:?}", flown.passed[1]);
+        assert!(flown.passed[1].z > -0.1, "{:?}", flown.passed[1]);
+    }
+
+    #[test]
+    fn a_jump_from_a_rest_on_a_steep_face_goes_toward_the_next_point_and_rests_again() {
+        // The second jump aslant, 60 degrees off straight into the face.
+        let then = Leg {
+            hop: true,
+            ..rest(0.0, 1.5, -1.0)
+        };
+        let flown = at_the_ramp(vec![then, rest(4.3, 3.0, -3.5)], Rules::pixel_clip());
+        assert_eq!(flown.reached, 3);
+        assert_eq!((flown.took_off.len(), flown.landed.len()), (2, 2));
+        assert!(flown.standing);
+        let (first, second) = (flown.passed[1], flown.passed[2]);
+        assert_eq!(flown.took_off[1], first);
+        assert!(second.y - first.y > 1.0, "{first:?} to {second:?}");
+        assert!(second.x - first.x > 1.0, "{first:?} to {second:?}");
+    }
+
+    #[test]
+    fn the_keys_of_a_jump_stay_down_three_steps_before_they_are_let_go() {
+        // The second jump straight into the face it rests on, which rises faster than the jump
+        // does: the face holds the body in the first step its keys are up, the fourth of the
+        // jump. Four steps of a jump's rise are 0.49 yd; three are 0.37 and five 0.60.
+        let then = Leg {
+            hop: true,
+            ..rest(0.0, 1.5, -1.0)
+        };
+        let flown = at_the_ramp(vec![then, rest(0.0, 3.0, -5.0)], Rules::pixel_clip());
+        assert_eq!(flown.reached, 3);
+        let rose = flown.passed[2].y - flown.passed[1].y;
+        assert!((0.45..0.55).contains(&rose), "rose {rose} yd");
+    }
+
+    #[test]
     fn a_route_with_no_points_is_a_body_put_down_and_left() {
         let route = Route {
             start: Vec3::new(1.0, 0.5, 1.0),
             legs: Vec::new(),
             speeds: Speeds::stock(),
+            rules: Rules::default(),
         };
         let flown = run(flat(50.0), route, 5.0);
         assert_eq!(flown.reached, 0);

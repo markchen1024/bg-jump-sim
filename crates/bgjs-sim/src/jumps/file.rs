@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use benilla_assets::coords::wow_to_bevy;
 use bgjs_move::consts::RUN_SPEED;
-use bgjs_move::{Flown, Leg, Route, Speeds};
+use bgjs_move::{Flown, Leg, Route, Rules, Speeds};
 
 /// The one layout of the file this program reads.
 pub const JUMP_FILE_VERSION: u32 = 1;
@@ -82,6 +82,10 @@ pub struct Point {
     /// Jump on getting here, toward the next point.
     #[serde(default)]
     pub hop: bool,
+    /// The keys are let go a moment after the jump toward here, and the body is left to come to
+    /// rest: on a steep face, the players' pixel clip. The point is where it should stop.
+    #[serde(default)]
+    pub let_go: bool,
 }
 
 fn stock_run() -> f32 {
@@ -153,13 +157,18 @@ impl Jump {
         if last.hop {
             return Some("its last point jumps toward nothing");
         }
+        let jumped_to = |i: usize| i > 0 && self.route[i - 1].hop;
+        if (0..self.route.len()).any(|i| self.route[i].let_go && !jumped_to(i)) {
+            return Some("its keys are let go at a point with no jump before it");
+        }
         if !within_reach(&self.start) || !self.route.iter().all(|p| within_reach(&p.to)) {
             return Some("a position of it is not a place on any map");
         }
         None
     }
 
-    /// The route in the mover's terms: Bevy's axes, and the run at the jump's speed.
+    /// The route in the mover's terms: Bevy's axes, the run at the jump's speed, and the
+    /// players' pixel clip where a point of it is come to with the keys let go.
     pub fn route(&self) -> Route {
         Route {
             start: wow_to_bevy(self.start),
@@ -169,10 +178,22 @@ impl Jump {
                 .map(|p| Leg {
                     to: wow_to_bevy(p.to),
                     hop: p.hop,
+                    let_go: p.let_go,
                 })
                 .collect(),
             speeds: Speeds::with_run_scale(self.speed / RUN_SPEED),
+            rules: if self.clips() {
+                Rules::pixel_clip()
+            } else {
+                Rules::default()
+            },
         }
+    }
+
+    /// Whether the route needs the players' pixel clip: a rule read off their recordings and
+    /// measured in no client, which the screen must say of such a jump.
+    pub fn clips(&self) -> bool {
+        self.route.iter().any(|p| p.let_go)
     }
 
     /// The way to face at the start, as the game counts it: radians from north, toward west
@@ -307,11 +328,13 @@ route = [{ to = [1.0, 0.0, 0.0] }]
             vec![
                 Point {
                     to: [10.0, 24.0, 5.0],
-                    hop: true
+                    hop: true,
+                    let_go: false
                 },
                 Point {
                     to: [10.0, 27.0, 6.5],
-                    hop: false
+                    hop: false,
+                    let_go: false
                 },
             ]
         );
@@ -410,9 +433,11 @@ route = [{ to = [1.0, 0.0, 0.0] }]
             route.legs[0],
             Leg {
                 to: wow_to_bevy([10.0, 24.0, 5.0]),
-                hop: true
+                hop: true,
+                let_go: false
             }
         );
+        assert_eq!(route.rules, Rules::default());
         assert!(!route.legs[1].hop);
         assert_eq!(route.speeds, Speeds::stock());
         let faster = file.jumps[1].route().speeds;
@@ -421,6 +446,46 @@ route = [{ to = [1.0, 0.0, 0.0] }]
             faster.walk,
             Speeds::stock().walk,
             "the run alone is the jump's"
+        );
+    }
+
+    /// The sample with its first jump's landing come to with the keys let go.
+    fn clipped() -> JumpFile {
+        let text = SAMPLE.replacen(
+            "{ to = [10.0, 27.0, 6.5] }",
+            "{ to = [10.0, 27.0, 6.5], let_go = true }",
+            1,
+        );
+        assert_ne!(text, SAMPLE, "the sample has the point this writes over");
+        read(&text, 489).unwrap()
+    }
+
+    #[test]
+    fn a_point_come_to_with_the_keys_let_go_flies_by_the_players_pixel_clip() {
+        let file = clipped();
+        let jump = &file.jumps[0];
+        assert!(!jump.route[0].let_go && jump.route[1].let_go);
+        assert!(jump.clips());
+        let route = jump.route();
+        assert!(!route.legs[0].let_go && route.legs[1].let_go);
+        assert_eq!(route.rules, Rules::pixel_clip());
+        // A jump with no such point is none of it.
+        assert!(!sample().jumps[0].clips());
+        assert!(!file.jumps[1].clips());
+    }
+
+    #[test]
+    fn keys_are_let_go_only_after_a_jump() {
+        let text = SAMPLE.replacen(
+            "{ to = [10.0, 24.0, 5.0], hop = true }",
+            "{ to = [10.0, 24.0, 5.0], hop = true, let_go = true }",
+            1,
+        );
+        assert_ne!(text, SAMPLE, "the sample has the point this writes over");
+        let why = read(&text, 489).unwrap_err();
+        assert!(
+            why.contains("jump 1") && why.contains("no jump before"),
+            "{why}"
         );
     }
 
