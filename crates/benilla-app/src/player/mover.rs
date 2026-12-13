@@ -196,7 +196,12 @@ pub(super) fn step(
     {
         player.wedged = false;
     }
-    let grounded = on_floor || player.wedged;
+    // bg-jump-sim's (FORK.md): the pixel clip's rest lasts while nothing but a jump is asked. A
+    // movement key alone ends it, and the body falls from where it stood.
+    if held || on_floor || (moving && !want_jump && !wire_jump) {
+        player.clipped = false;
+    }
+    let grounded = on_floor || player.wedged || player.clipped;
 
     let mut jumped = false;
     let mut knocked = false;
@@ -216,6 +221,7 @@ pub(super) fn step(
         player.launch_vz = launch.y;
         player.horiz_vel = Vec3::new(launch.x, 0.0, launch.z);
         player.wedged = false;
+        player.clipped = false;
         player.steep_support = false;
         jumped = true;
         knocked = true;
@@ -234,6 +240,7 @@ pub(super) fn step(
             player.vel_y = JUMP_SPEED;
             player.launch_vz = JUMP_SPEED;
             player.wedged = false;
+            player.clipped = false;
             player.steep_support = false;
             jumped = true;
             // A moving jump is locked to its momentum; a standing one may steer once.
@@ -374,8 +381,27 @@ pub(super) fn step(
     } else {
         player.wedge_still = 0;
     }
+    // bg-jump-sim's (FORK.md): the players' pixel clip. A body in the air with no movement key
+    // held, moving into a face steeper than a walk and no steeper than the limit, stops there,
+    // whichever way it is going, up or down. Benilla lands a body only where it can walk; this
+    // is read off players' recordings and measured in no client, and is off unless
+    // [`crate::bgjs_pixel_clip::set`] turned it on.
+    if let Some(limit) = player.pixel_clip {
+        if !held && !anchored && !grounded && !jumped && !moving {
+            // Twice what a body held a skin's width off the steepest such face needs.
+            let reach = hover_offset + LAND_PROBE.max(2.0 * SKIN_WIDTH / limit);
+            let velocity = player.horiz_vel + Vec3::Y * player.vel_y;
+            let met = probe_down(center, reach).is_some_and(|h| {
+                (limit..GROUND_COS).contains(&h.face_normal.y) && velocity.dot(h.face_normal) < 0.0
+            });
+            if met {
+                player.clipped = true;
+                player.vel_y = 0.0;
+            }
+        }
+    }
     // The detecting frame is grounded, so the landing (`MSG_MOVE_FALL_LAND`) goes out this frame.
-    let mut grounded = grounded || player.wedged;
+    let mut grounded = grounded || player.wedged || player.clipped;
 
     // The water floor, after the slide: a body landing on water crosses more than [`LAND_PROBE`]
     // in a frame. Down is the reference's snap with its hover arm, `z − max(L − 1, 0)`
@@ -3034,6 +3060,113 @@ mod tests {
             None,
             AIR_NUDGE_SPEED,
         )
+    }
+
+    // bg-jump-sim's (FORK.md): the players' pixel clip.
+
+    /// A 55° bank rising from `x = 0`.
+    const BANK: [(f32, f32); 3] = [(-4.0, 0.0), (0.0, 0.0), (7.0, 10.0)];
+    /// The pixel clip's limit as bg-jump-sim sets it: the cosine of 61.6°.
+    const CLIP_COS: f32 = 0.475_635;
+
+    /// Where a body is, and whether the pixel clip holds it there.
+    struct Clipped {
+        pos: Vec3,
+        clipped: bool,
+    }
+
+    /// A body a yard short of the bank settles, presses forward and jump together and lets go
+    /// two frames on, is left alone 100 frames, and is then put through `more`: each a
+    /// direction, whether jump is held, and for how many frames. Where the body was and whether
+    /// the pixel clip held it, after the 100 frames and after `more`, and the last frame's
+    /// outcome.
+    fn at_the_bank(
+        pixel_clip: Option<f32>,
+        more: Vec<(Vec3, bool, usize)>,
+    ) -> (Clipped, Clipped, Outcome) {
+        world_from_profile(&BANK)
+            .world_mut()
+            .run_system_once(move |world: benilla_world::collision::WorldCollision| {
+                let mut player = Player {
+                    pos: Vec3::new(-1.0, 0.05, 0.0),
+                    pixel_clip,
+                    ..Default::default()
+                };
+                let mut last = None;
+                let mut run = |player: &mut Player, dir: Vec3, jump: bool, frames: usize| {
+                    for _ in 0..frames {
+                        last = Some(frame(&world, player, dir, jump));
+                    }
+                };
+                run(&mut player, Vec3::ZERO, false, 20);
+                run(&mut player, Vec3::X, true, 1);
+                run(&mut player, Vec3::X, false, 2);
+                run(&mut player, Vec3::ZERO, false, 100);
+                let rested = Clipped {
+                    pos: player.pos,
+                    clipped: player.clipped,
+                };
+                for &(dir, jump, frames) in &more {
+                    run(&mut player, dir, jump, frames);
+                }
+                let later = Clipped {
+                    pos: player.pos,
+                    clipped: player.clipped,
+                };
+                (rested, later, last.expect("frames were run"))
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn the_pixel_clip_rests_a_body_let_go_in_the_air_on_a_steep_face() {
+        let (rested, later, outcome) = at_the_bank(Some(CLIP_COS), vec![(Vec3::ZERO, false, 60)]);
+        assert!(rested.pos.y > 0.4, "came to rest {} yd up", rested.pos.y);
+        assert!(rested.clipped && outcome.grounded);
+        assert_eq!(later.pos, rested.pos, "and stays where it stopped");
+    }
+
+    #[test]
+    fn without_the_pixel_clip_the_same_jump_slides_back_to_the_foot() {
+        let (rested, _, _) = at_the_bank(None, Vec::new());
+        assert!(rested.pos.y < 0.1, "ended {} yd up", rested.pos.y);
+        assert!(!rested.clipped);
+    }
+
+    #[test]
+    fn a_movement_key_alone_ends_the_pixel_clip() {
+        let more = vec![(Vec3::X, false, 40), (Vec3::ZERO, false, 60)];
+        let (rested, later, _) = at_the_bank(Some(CLIP_COS), more);
+        assert!(!later.clipped);
+        assert!(
+            later.pos.y < rested.pos.y - 0.3,
+            "from {} yd up to {}",
+            rested.pos.y,
+            later.pos.y
+        );
+    }
+
+    #[test]
+    fn forward_and_jump_in_one_frame_leave_the_pixel_clip_at_the_run_s_speed() {
+        // Aslant, a half of the run into the bank: the take-off then rises faster than the bank.
+        let aslant = Vec3::new(0.5, 0.0, 0.75f32.sqrt());
+        let more = vec![
+            (aslant, true, 1),
+            (aslant, false, 2),
+            (Vec3::ZERO, false, 100),
+        ];
+        let (rested, later, outcome) = at_the_bank(Some(CLIP_COS), more);
+        assert!(later.clipped && outcome.grounded);
+        assert!(
+            later.pos.y - rested.pos.y > 1.0,
+            "the second jump rose {} yd",
+            later.pos.y - rested.pos.y
+        );
+        assert!(
+            later.pos.z > 1.0,
+            "and went {} yd along the bank",
+            later.pos.z
+        );
     }
 
     /// Walking at the edge stops short of it, as at a wall, and walking back away is free: the

@@ -24,7 +24,7 @@ use benilla_assets::coords::{bevy_to_wow, wow_to_bevy};
 use benilla_world::collision::WorldCollision;
 use benilla_world::schedule::WorldStage;
 use bgjs_move::consts::{CAPSULE_HEIGHT, CAPSULE_RADIUS};
-use bgjs_move::{pilot_step, Body, Outcome, Pilot, SetCollider, Speeds};
+use bgjs_move::{pilot_step, Body, Outcome, Pilot, Rules, SetCollider, Speeds};
 
 use crate::camera::ViewCam;
 use crate::keys::{self, CharacterAction};
@@ -65,6 +65,16 @@ const FELL_OUT_BELOW: f32 = 50.0;
 /// The step of the run speed set by hand, in percent.
 const MANUAL_STEP: f32 = 5.0;
 
+/// The rules a character moves by, from what the run says of the pixel clip (`BGJS_PIXEL_CLIP`):
+/// with it, unless the run says `0` or `off`. Without it none of the graveyard jumps can be
+/// tried, and the screen says of a body it holds that the rule is a guess.
+pub fn rules_for(setting: Option<&str>) -> Rules {
+    match setting.map(str::trim) {
+        Some("0" | "off") => Rules::default(),
+        _ => Rules::pixel_clip(),
+    }
+}
+
 /// The character and everything that goes with one.
 #[derive(Resource)]
 pub struct Character {
@@ -93,10 +103,12 @@ pub struct Character {
     shape: Collider,
     /// What the camera sweeps from the head outward to see what is in its way.
     probe: Collider,
+    /// The rules the body moves by, kept through every putting down.
+    rules: Rules,
 }
 
 impl Character {
-    fn new(effects: Effects, file_notes: Vec<Note>) -> Self {
+    fn new(effects: Effects, file_notes: Vec<Note>, rules: Rules) -> Self {
         let nowhere = SavePoint {
             pos: Vec3::ZERO,
             yaw: 0.0,
@@ -118,15 +130,15 @@ impl Character {
             jump_pending: false,
             shape: bgjs_move::body_shape(),
             probe: Collider::sphere(0.15),
+            rules,
         }
     }
 
     /// Stands the body at `at`, still, with whatever flight it was in forgotten.
     fn put(&mut self, at: SavePoint) {
-        self.pilot = Pilot {
-            body: Body::at(at.pos),
-            yaw: at.yaw,
-        };
+        let mut body = Body::at(at.pos);
+        body.rules = self.rules;
+        self.pilot = Pilot { body, yaw: at.yaw };
         self.orbit.yaw = at.yaw;
         self.outcome = Outcome::default();
         self.recorder.reset();
@@ -204,7 +216,11 @@ impl Plugin for CharacterPlugin {
         }
         app.init_resource::<Mode>()
             .init_resource::<Colliders>()
-            .insert_resource(Character::new(effects, notes))
+            .insert_resource(Character::new(
+                effects,
+                notes,
+                rules_for(std::env::var("BGJS_PIXEL_CLIP").ok().as_deref()),
+            ))
             .insert_resource(WorldFloor(0.0))
             .insert_resource(Narrate(std::env::var_os("BGJS_KEYS").is_some()))
             .add_systems(Startup, spawn_stand_in)
@@ -633,7 +649,29 @@ mod tests {
     use super::*;
 
     fn character() -> Character {
-        Character::new(Effects::defaults(), Vec::new())
+        Character::new(Effects::defaults(), Vec::new(), Rules::default())
+    }
+
+    #[test]
+    fn a_character_moves_by_the_pixel_clip_unless_the_run_says_not() {
+        assert_eq!(rules_for(None), Rules::pixel_clip());
+        assert_eq!(rules_for(Some("1")), Rules::pixel_clip());
+        assert_eq!(rules_for(Some("0")), Rules::default());
+        assert_eq!(rules_for(Some(" off ")), Rules::default());
+    }
+
+    #[test]
+    fn a_character_put_down_keeps_the_rules_it_was_made_with() {
+        let mut c = Character::new(Effects::defaults(), Vec::new(), Rules::pixel_clip());
+        let placed = SavePoint {
+            pos: Vec3::new(1.0, 0.0, 1.0),
+            yaw: 0.0,
+        };
+        c.put(placed);
+        c.placed_at = placed;
+        assert_eq!(c.pilot.body.rules, Rules::pixel_clip());
+        c.come_back();
+        assert_eq!(c.pilot.body.rules, Rules::pixel_clip());
     }
 
     #[test]

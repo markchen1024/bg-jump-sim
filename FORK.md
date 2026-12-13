@@ -218,6 +218,7 @@ start = [10.0, 20.0, 5.0]       # world yards: x north, y west, z up
 route = [
   { to = [10.0, 24.0, 5.0], hop = true },   # jump on getting here, toward the next point
   { to = [10.0, 27.0, 6.5] },
+  # { to = [...], let_go = true }: the jump toward here is pressed and let go (the pixel clip, below)
 ]
 steps = ["跑到箱子前", "起跳"]
 why = ["箱子比一步高，比一跳低"]
@@ -229,6 +230,41 @@ A route is one the mover's rules fly, start to end, unless it says `flies = fals
 for a jump the source shows and the rules do not reproduce: its line and words are drawn all
 the same, and its panel says NOT FLOWN and that it counts once tried in the game. The file's
 check below wants such a route to go on failing, so the mark comes off the day it flies.
+
+### The pixel clip
+
+Players get up the graveyard banks by what they call a pixel clip and a wall jump: jump at a
+steep face and let go of the movement keys in the air, and the body stops on the face; a
+movement key alone then drops it; forward and jump pressed in the very same frame take off from
+there at the full run speed. Benilla's mover lands a body only where it can walk, so none of
+that could be done here.
+
+The rule added for it: **a body in the air with no movement key held, moving into a face
+steeper than a walk (50°) and no steeper than 61.6°, stops there**, rising or falling. 61.6° is
+the slope of the reference's foot cone. **The rule is a guess.** It was fitted to players'
+recordings (the key overlay of one gives the presses to the frame), and is measured in no
+client: it gets a body up the Horde graveyard's bank with the same four presses the recording
+shows, and its flights there are shorter and higher than the recording's. Whatever it lets a
+body do counts once tried in the game.
+
+Where it is:
+
+- **The jump file.** A point with `let_go = true` is come to with the keys let go: the jump
+  toward it is pressed for three steps (the recordings show two to five frames) and the body is
+  left to come to rest; the point is where that should be. A point that is both `let_go` and
+  `hop` is a wall jump from that rest toward the next point. A jump with such a point is flown
+  by the rule, its words over those points are 卡1, 卡2 (C1, C2), and its panel says on both
+  pages that the pixel clip is a guess.
+- **The viewer's character**, whose state line says so while the body is held.
+- **The full client**, by an edit of benilla's mover (listed below). The line across the top of
+  the screen says `卡墙：开（推测的规则）` while the rule is on and `卡住了` while it holds the
+  body. Forward and jump must come in one frame of the game, and the key timing over the
+  tutorial's panel says how many frames apart they were.
+
+`BGJS_PIXEL_CLIP=0` runs the viewer or the full client without it, by benilla's rules alone.
+The full client's log says when the rule takes hold of the body and when it lets go
+(`bgjs: the pixel clip is Held`), and with `BGJS_SAY_PLACE=1` where the player stands, four
+times a second: enough to read back afterwards where a jump went.
 
 A file is flown against the map with no window:
 
@@ -265,6 +301,7 @@ cargo run -p bgjs-sim                     # the viewer; opens Warsong Gulch (map
 | `BGJS_MARKERS=<file>` | keep markers and bookmarks in this file, not `bgjs/markers-<map>.toml` |
 | `BGJS_JUMPS=<file>` | the jump tutorial's file (above), in the viewer and in the full client alike |
 | `BGJS_TODAY=<folder>` | where folders of today's client's files are kept: a map that has one takes its buildings and props from it (below) |
+| `BGJS_PIXEL_CLIP=0` | no pixel clip (above): the character moves by benilla's rules alone. The full client reads it too |
 | `BGJS_JUMP_KEYS=<key>,<key>` | two other keys for the tutorial: the one that shows and hides it, then the one that turns its page |
 | `BGJS_LANG=en` | the screen's text in English (it is Chinese when Windows has a Chinese font) |
 | `BGJS_CHECK=<seconds>` | run that long, print `BGJS_CHECK ok`, exit |
@@ -385,6 +422,14 @@ file that came from benilla is listed here, so a later merge from upstream knows
 | `rust-toolchain.toml` | channel names the MSVC host | this machine's rustup default host is GNU |
 | `.cargo/config.toml` | `[build] target-dir` on `D:` | build output must stay out of OneDrive |
 | `.gitignore` | `/bgjs/` ignored | markers hold points of a real map, and the effects file is each person's own |
+| `crates/benilla-app/src/player/mover.rs` | the pixel clip: four marked places in `step` (the rest lasts until a movement key, a jump or a knockback clears it, and a body let go in the air is put to rest on a steep face), and four tests at the end of the file's tests | the full client's body is moved by this file alone; without the rule no graveyard jump can be tried in the game |
+| `crates/benilla-app/src/player/state.rs` | two fields of `Player`: `pixel_clip`, `clipped` | the rule's limit and its state, a player's own so that tests do not share them |
+| `crates/benilla-app/src/player/controller.rs` | two lines around the call of `mover::step` | the switch is copied in before the step, and whether the body is held is noted after it |
+| `crates/benilla-app/src/lib.rs` | `pub mod bgjs_pixel_clip;` | the launcher turns the rule on and reads whether it holds the body |
+| `crates/benilla-app/src/bgjs_pixel_clip.rs` | a new file, ours | the switch and the state, as two atomics: `Player` is private to benilla's crate |
+
+Every line of those edits is marked `bg-jump-sim's (FORK.md)`. With the switch never set, which
+is how benilla's own launchers run, the mover does what it did.
 
 ## Code lifted from benilla
 

@@ -432,6 +432,13 @@ pub(crate) struct Player {
     pub(super) wedged: bool,
     /// Consecutive stalled airborne frames (see [`WEDGE_STALL_RATIO`]).
     pub(super) wedge_still: u8,
+    /// bg-jump-sim's (FORK.md): the players' pixel clip. The cosine of the steepest slope a body
+    /// let go in the air comes to rest on; `None` is benilla's own rule, a rest only where the
+    /// body can walk.
+    pub(super) pixel_clip: Option<f32>,
+    /// bg-jump-sim's (FORK.md): at rest on a steep face by the pixel clip, until a jump or a
+    /// movement key.
+    pub(super) clipped: bool,
     /// On a certified steep contact rather than a walkable floor, the reference's `0x4000000`:
     /// riding a low edge's foot cone up, or following a surface down off a ledge. Counts as
     /// standing, since the straight-down ground probe sees only the steep face; re-earned each

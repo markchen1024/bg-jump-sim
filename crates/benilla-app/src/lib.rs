@@ -27,6 +27,8 @@ mod area_trigger;
 #[cfg(feature = "dev")]
 mod asset_churn;
 mod aura_visual;
+// bg-jump-sim's (FORK.md): the switch of the players' pixel clip.
+pub mod bgjs_pixel_clip;
 mod bindings;
 mod blob_shadow;
 mod bowstring;

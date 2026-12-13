@@ -54,6 +54,11 @@ pub struct Body {
 }
 
 impl Body {
+    /// At rest on a steep face by the pixel clip ([`Rules::perch_cos`]).
+    pub fn perched(&self) -> bool {
+        self.perched
+    }
+
     /// A body standing still with its feet at `pos`.
     pub fn at(pos: Vec3) -> Self {
         Self {

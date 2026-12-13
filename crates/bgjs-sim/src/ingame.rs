@@ -27,11 +27,34 @@ pub fn map_to_load(on: bool, live: bool, current: u32, held: Option<u32>) -> Opt
     (on && live && held != Some(current)).then_some(current)
 }
 
+/// Where the players' pixel clip stands in the full client: the rule that rests a body let go in
+/// the air on a steep face, a guess from recordings ([`bgjs_move::Rules::pixel_clip`]).
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Clip {
+    /// The body moves by benilla's rules alone.
+    #[default]
+    Off,
+    On,
+    /// On, and the body is at rest on a steep face by it now.
+    Held,
+}
+
+impl Clip {
+    /// From whether the rule is on and whether it holds the body now.
+    pub fn of(on: bool, held: bool) -> Self {
+        match (on, held) {
+            (false, _) => Self::Off,
+            (true, false) => Self::On,
+            (true, true) => Self::Held,
+        }
+    }
+}
+
 /// The one line the full client carries on screen: that neither its rules nor its buildings are
-/// today's game's, and where the faces stand. The body here meets the 1.12.1 buildings and
+/// today's game's, where the faces stand, and where the pixel clip does while it is on. The body here meets the 1.12.1 buildings and
 /// props, whatever `BGJS_TODAY` names: in Warsong Gulch today's client has others
 /// ([`bgjs_collision::today`]), air walls among them.
-pub fn banner(cjk: bool, on: bool, state: &LoadState) -> String {
+pub fn banner(cjk: bool, on: bool, state: &LoadState, clip: Clip) -> String {
     let faces = match state {
         _ if !on => t(cjk, "关", "off").to_string(),
         LoadState::Waiting | LoadState::Loading => t(cjk, "读取中…", "reading…").to_string(),
@@ -39,8 +62,21 @@ pub fn banner(cjk: bool, on: bool, state: &LoadState) -> String {
         LoadState::NoData => t(cjk, "没有游戏数据", "no game data").to_string(),
         LoadState::Failed(why) => format!("{}（{why}）", t(cjk, "失败", "failed")),
     };
+    let clip = match clip {
+        Clip::Off => "",
+        Clip::On => t(
+            cjk,
+            " · 卡墙：开（推测的规则）",
+            " · pixel clip: on (a guessed rule)",
+        ),
+        Clip::Held => t(
+            cjk,
+            " · 卡墙：卡住了（推测的规则）",
+            " · pixel clip: stuck (a guessed rule)",
+        ),
+    };
     format!(
-        "{} · {}{faces}",
+        "{} · {}{faces}{clip}",
         t(
             cjk,
             "bg-jump-sim · 未校准：跳跃规则和建筑碰撞都是 1.12.1 的，和现在的游戏不全一样",
@@ -74,7 +110,8 @@ impl Plugin for InGamePlugin {
                 ..default()
             });
         }
-        app.add_systems(Startup, spawn_banner)
+        app.init_resource::<Clip>()
+            .add_systems(Startup, spawn_banner)
             .add_systems(Update, (follow_map, update_banner));
     }
 }
@@ -192,10 +229,11 @@ fn update_banner(
     font: Option<Res<UiFont>>,
     style: Res<OverlayStyle>,
     state: Res<LoadState>,
+    clip: Res<Clip>,
     mut words: Query<&mut Text, With<BannerText>>,
 ) {
     let Some(font) = font else { return };
-    let line = banner(font.cjk, style.on, &state);
+    let line = banner(font.cjk, style.on, &state, *clip);
     for mut text in &mut words {
         if text.0 != line {
             text.0.clone_from(&line);
@@ -236,13 +274,13 @@ mod tests {
                 LoadState::Failed("x".into()),
             ] {
                 assert!(
-                    banner(true, on, &state).contains("未校准")
-                        && banner(true, on, &state).contains("建筑碰撞"),
+                    banner(true, on, &state, Clip::Off).contains("未校准")
+                        && banner(true, on, &state, Clip::Off).contains("建筑碰撞"),
                     "{on} {state:?}"
                 );
                 assert!(
-                    banner(false, on, &state).contains("UNCALIBRATED")
-                        && banner(false, on, &state).contains("buildings"),
+                    banner(false, on, &state, Clip::Off).contains("UNCALIBRATED")
+                        && banner(false, on, &state, Clip::Off).contains("buildings"),
                     "{on} {state:?}"
                 );
             }
@@ -250,16 +288,46 @@ mod tests {
     }
 
     #[test]
+    fn the_banner_says_the_pixel_clip_is_a_guess_while_it_is_on() {
+        let off = banner(true, false, &LoadState::Ready, Clip::Off);
+        assert!(!off.contains("卡墙"), "{off}");
+        let on = banner(true, false, &LoadState::Ready, Clip::On);
+        assert!(on.ends_with(" · 卡墙：开（推测的规则）"), "{on}");
+        let held = banner(true, false, &LoadState::Ready, Clip::Held);
+        assert!(held.ends_with(" · 卡墙：卡住了（推测的规则）"), "{held}");
+        let en = banner(false, true, &LoadState::Ready, Clip::Held);
+        assert!(
+            en.ends_with(" · pixel clip: stuck (a guessed rule)"),
+            "{en}"
+        );
+        let en = banner(false, true, &LoadState::Ready, Clip::On);
+        assert!(en.ends_with(" · pixel clip: on (a guessed rule)"), "{en}");
+    }
+
+    #[test]
+    fn the_pixel_clip_holds_a_body_only_while_it_is_on() {
+        assert_eq!(Clip::of(false, false), Clip::Off);
+        assert_eq!(Clip::of(false, true), Clip::Off);
+        assert_eq!(Clip::of(true, false), Clip::On);
+        assert_eq!(Clip::of(true, true), Clip::Held);
+    }
+
+    #[test]
     fn the_banner_says_where_the_faces_stand() {
-        assert!(banner(true, false, &LoadState::Waiting).contains("F2 碰撞面：关"));
-        assert!(banner(true, true, &LoadState::Loading).contains("F2 碰撞面：读取中"));
-        assert!(banner(true, true, &LoadState::Ready).contains("F2 碰撞面：开"));
-        assert!(banner(true, true, &LoadState::NoData).contains("没有游戏数据"));
-        let failed = banner(true, true, &LoadState::Failed("no such map".into()));
+        assert!(banner(true, false, &LoadState::Waiting, Clip::Off).contains("F2 碰撞面：关"));
+        assert!(banner(true, true, &LoadState::Loading, Clip::Off).contains("F2 碰撞面：读取中"));
+        assert!(banner(true, true, &LoadState::Ready, Clip::Off).contains("F2 碰撞面：开"));
+        assert!(banner(true, true, &LoadState::NoData, Clip::Off).contains("没有游戏数据"));
+        let failed = banner(
+            true,
+            true,
+            &LoadState::Failed("no such map".into()),
+            Clip::Off,
+        );
         assert!(failed.contains("失败") && failed.contains("no such map"));
         // Off says off whatever was read before.
-        assert!(banner(false, false, &LoadState::Ready).contains("F2 faces: off"));
-        assert!(banner(false, true, &LoadState::Ready).contains("F2 faces: on"));
+        assert!(banner(false, false, &LoadState::Ready, Clip::Off).contains("F2 faces: off"));
+        assert!(banner(false, true, &LoadState::Ready, Clip::Off).contains("F2 faces: on"));
     }
 
     /// A data folder that is not there: a set that is asked for fails, and one that is not

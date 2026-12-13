@@ -407,6 +407,8 @@ pub struct CharacterModel<'a> {
     /// The level speed now, in yards a second.
     pub moving: f32,
     pub airborne: bool,
+    /// At rest on a steep face by the pixel clip.
+    pub clipped: bool,
     /// The feet, in WoW world yards.
     pub pos_wow: [f32; 3],
     pub last_jump: Option<&'a JumpStats>,
@@ -520,6 +522,11 @@ pub fn character_lines(m: &CharacterModel) -> Vec<String> {
         }
 
         let state = match (m.airborne, m.effects.slow_fall()) {
+            _ if m.clipped => t(
+                cjk,
+                "卡在陡面上（卡墙是推测的规则）",
+                "stuck on a steep face (the pixel clip, a guessed rule)",
+            ),
             (false, _) => t(cjk, "站在地上", "standing"),
             (true, false) => t(cjk, "腾空", "in the air"),
             (true, true) => t(cjk, "腾空（缓落中）", "in the air (falling slowly)"),
@@ -932,6 +939,7 @@ fn update_hud(
         effects: &character.effects,
         moving: body.horiz_vel.length(),
         airborne: body.airborne,
+        clipped: body.perched(),
         pos_wow: bevy_to_wow(body.pos),
         last_jump: character.recorder.last.as_ref(),
         saved: character.save.is_some(),
@@ -1442,6 +1450,7 @@ mod tests {
             effects,
             moving: 0.0,
             airborne: false,
+            clipped: false,
             pos_wow: [1.0, -2.0, 3.0],
             last_jump: None,
             saved: false,
@@ -1509,6 +1518,23 @@ mod tests {
         let mut m = playing(true, &effects);
         m.airborne = true;
         assert!(character_lines(&m).join("\n").contains("腾空（缓落中）"));
+    }
+
+    #[test]
+    fn a_body_stuck_on_a_steep_face_is_said_to_be_so_by_a_guessed_rule() {
+        let effects = Effects::defaults();
+        let mut m = playing(true, &effects);
+        m.clipped = true;
+        let zh = character_lines(&m).join("\n");
+        assert!(zh.contains("卡在陡面上（卡墙是推测的规则）"), "{zh}");
+        assert!(!zh.contains("站在地上"), "{zh}");
+        let mut m = playing(false, &effects);
+        m.clipped = true;
+        let en = character_lines(&m).join("\n");
+        assert!(
+            en.contains("stuck on a steep face (the pixel clip, a guessed rule)"),
+            "{en}"
+        );
     }
 
     #[test]

@@ -921,6 +921,8 @@ pub(super) fn control(
                 player.mover_pitch,
                 surface_y,
             );
+            // bg-jump-sim's (FORK.md): the players' pixel clip, when it is switched on.
+            player.pixel_clip = crate::bgjs_pixel_clip::limit_cos();
             mover::step(
                 &mut player,
                 &time,
@@ -938,6 +940,8 @@ pub(super) fn control(
                 mover_speeds.map_or(super::AIR_NUDGE_SPEED, |s| s.walk.min(s.run)),
             )
         };
+
+        crate::bgjs_pixel_clip::note_held(player.clipped);
 
         // Traced here, the first point that knows both the latch and the mover's verdict.
         if let Some(k) = knockback {

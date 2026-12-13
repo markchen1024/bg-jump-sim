@@ -859,7 +859,7 @@ mod tests {
         let rows = jumped_at_a_ramp(55.0, with_the_pixel_clip());
         let (body, outcome) = &rows[rows.len() - 1];
         assert!(body.pos.y > 0.4, "came to rest {} yd up", body.pos.y);
-        assert!(outcome.grounded && !body.airborne);
+        assert!(outcome.grounded && !body.airborne && body.perched());
         // It stays where it stopped: the last second of the run moves it nowhere.
         let before = &rows[rows.len() - 61].0;
         assert_eq!(before.pos, body.pos);
@@ -870,6 +870,7 @@ mod tests {
         let rows = jumped_at_a_ramp(55.0, Body::at(Vec3::new(0.0, 0.05, 1.0)));
         let body = &rows[rows.len() - 1].0;
         assert!(body.pos.y < 0.1, "ended {} yd up", body.pos.y);
+        assert!(!body.perched(), "standing on the flat is no pixel clip");
     }
 
     #[test]

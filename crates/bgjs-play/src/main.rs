@@ -1,11 +1,13 @@
 //! The `bgjs-play` launcher: benilla's full client, started as a crate on top of benilla starts
-//! it (`benilla_app::run_with`), with the collision overlay added. The game itself is benilla's,
-//! untouched: it logs in to a 1.12.1 server and plays there.
+//! it (`benilla_app::run_with`), with the collision overlay added. The game itself is benilla's:
+//! it logs in to a 1.12.1 server and plays there. Its one rule that is ours is the players'
+//! pixel clip, switched on here (`benilla_app::bgjs_pixel_clip`) unless the run says not.
 
 use benilla_app::{AppExit, BuildId, Interact, Objects};
 use bevy::input::mouse::MouseMotion;
 use bevy::prelude::*;
 use bevy::window::{Monitor, PrimaryMonitor, PrimaryWindow};
+use bgjs_sim::ingame::Clip;
 use bgjs_sim::jumps::{JumpsPlugin, Standing};
 use bgjs_sim::master::Selected;
 use bgjs_sim::pointing::Pointing;
@@ -32,6 +34,10 @@ fn main() -> AppExit {
                 eprintln!("bgjs-play: the BgJumpSim addon was not written ({e})");
             }
         }
+        // The pixel clip, as the viewer's character has it: on unless `BGJS_PIXEL_CLIP=0`.
+        let setting = std::env::var("BGJS_PIXEL_CLIP").ok();
+        let rules = bgjs_sim::character::rules_for(setting.as_deref());
+        benilla_app::bgjs_pixel_clip::set(rules.perch_cos);
         app.add_plugins(bgjs_sim::ingame::InGamePlugin)
             .add_plugins(JumpsPlugin {
                 dir: benilla_app::config_dir(),
@@ -45,7 +51,11 @@ fn main() -> AppExit {
             )
             .add_systems(
                 Update,
-                (stand_with_the_player, right_click_the_battlemaster),
+                (
+                    stand_with_the_player,
+                    right_click_the_battlemaster,
+                    say_where_the_pixel_clip_stands,
+                ),
             );
     })
 }
@@ -55,13 +65,37 @@ fn stand_with_the_player(
     objects: Objects,
     places: Query<&GlobalTransform>,
     mut standing: ResMut<Standing>,
+    time: Res<Time>,
+    mut said: Local<f32>,
 ) {
     let now = objects
         .player()
         .and_then(|me| places.get(me).ok())
         .map_or(Standing(None), |at| Standing::at(at.translation()));
+    // `BGJS_SAY_PLACE=1` writes where the player stands to the log four times a second, for a
+    // test run that has to tell where a jump went.
+    *said += time.delta_secs();
+    if *said >= 0.25 && std::env::var_os("BGJS_SAY_PLACE").is_some() {
+        *said = 0.0;
+        if let Standing(Some([x, y, z])) = now {
+            info!("bgjs: the player is at {x:.2} {y:.2} {z:.2}");
+        }
+    }
     if *standing != now {
         *standing = now;
+    }
+}
+
+/// Tells the screen's line whether the pixel clip is on, and whether it holds the body now.
+fn say_where_the_pixel_clip_stands(mut clip: ResMut<Clip>) {
+    let now = Clip::of(
+        benilla_app::bgjs_pixel_clip::limit_cos().is_some(),
+        benilla_app::bgjs_pixel_clip::held(),
+    );
+    if *clip != now {
+        // In the log, so that a jump that did or did not stick can be read back afterwards.
+        info!("bgjs: the pixel clip is {now:?}");
+        *clip = now;
     }
 }
 
